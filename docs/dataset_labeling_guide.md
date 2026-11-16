@@ -166,6 +166,9 @@ The overall label of this comment stays `mixed`. The breakdown is evaluated sepa
 ## 6. Dataset composition requirements
 
 - All four labels must be adequately represented. The validator warns about imbalance.
+- The validator's warning thresholds are **configurable heuristics, not universal training requirements**. They are set at the top of `scripts/validate_dataset.py` and only produce warnings, never failures:
+  - `IMBALANCE_RATIO = 0.5`: warn when the smallest label has fewer than half the records of the largest.
+  - `MIN_TRAINING_ROWS = 400`: warn that a smaller file looks like a smoke-test set. How much data a model actually needs depends on the model, the languages, and how hard the examples are, and must be judged from evaluation results.
 - All four languages must be included, with all four labels present in each language.
 - Mixed examples must vary: positive + negative only, positive + negative + neutral, different sentence structures and writing styles, and every supported language.
 - `data/samples/smoke_test.csv` (16 rows) is a **smoke-test file only**. It is far too small for training, validation, or performance evaluation and must never be used for them.
