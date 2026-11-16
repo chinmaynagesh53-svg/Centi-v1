@@ -1,0 +1,47 @@
+"""Classify every comment in a CSV with a locally trained model and export the results.
+
+Usage:
+    python scripts/classify_csv.py input.csv output.csv --model-dir backend/trained_models/tfidf_logreg_v1
+
+Exit codes: 0 = done, 1 = model could not be loaded, 2 = input/output file problem.
+Everything runs locally. Only counts are printed, never comment text.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # make `backend` and `scripts` importable
+
+from backend.app.models.tfidf_baseline import TfidfBaseline  # noqa: E402
+from backend.app.services.csv_pipeline import process_csv  # noqa: E402
+from backend.app.services.ingestion import IngestionError  # noqa: E402
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Classify a CSV of comments (local model only).")
+    parser.add_argument("input_csv", type=Path)
+    parser.add_argument("output_csv", type=Path, help="must not exist yet")
+    parser.add_argument("--model-dir", type=Path, required=True, help="folder written by train_baseline.py")
+    parser.add_argument("--text-column", default="text", help="column holding the comment text")
+    args = parser.parse_args(argv)
+
+    try:
+        model = TfidfBaseline.load(args.model_dir)
+    except (OSError, ValueError) as exc:
+        print(f"ERROR: could not load model: {exc}", file=sys.stderr)
+        return 1
+    try:
+        summary = process_csv(args.input_csv, args.output_csv, model, text_column=args.text_column)
+    except (IngestionError, OSError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(summary, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

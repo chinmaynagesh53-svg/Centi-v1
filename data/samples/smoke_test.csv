@@ -1,0 +1,17 @@
+comment_id,text,language,sentiment
+en_001,"The headphones are comfortable and the sound is crystal clear. Really happy with this purchase.",en,positive
+en_002,"The app keeps crashing every time I open the settings page. Very frustrating.",en,negative
+en_003,"I ordered the blue version and it was delivered on Tuesday.",en,neutral
+en_004,"The camera takes great photos, but the battery barely lasts half a day.",en,mixed
+hi_001,"यह किताब बहुत रोचक है, मैंने इसे एक ही दिन में पढ़ लिया।",hi,positive
+hi_002,"खाना ठंडा था और उसका स्वाद भी बिल्कुल अच्छा नहीं था।",hi,negative
+hi_003,"दुकान सुबह दस बजे खुलती है और रात आठ बजे बंद होती है।",hi,neutral
+hi_004,"होटल का कमरा साफ़ और आरामदायक था, लेकिन स्टाफ़ का व्यवहार बहुत रूखा था।",hi,mixed
+es_001,"El servicio fue excelente y la comida llegó caliente. ¡Volveré a pedir!",es,positive
+es_002,"La camiseta se encogió después del primer lavado. No la recomiendo.",es,negative
+es_003,"El paquete incluye un cargador y un cable USB.",es,neutral
+es_004,"La pantalla tiene colores preciosos, pero el sonido es muy débil.",es,mixed
+ru_001,"Отличный сервис, курьер приехал вовремя и был очень вежлив.",ru,positive
+ru_002,"Товар пришёл с трещиной, а поддержка так и не ответила.",ru,negative
+ru_003,"Заказ был оформлен в понедельник и доставлен в среду.",ru,neutral
+ru_004,"Кофе здесь очень вкусный, но цены слишком высокие.",ru,mixed

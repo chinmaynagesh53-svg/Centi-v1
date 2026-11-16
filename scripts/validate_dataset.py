@@ -24,9 +24,11 @@ REQUIRED_COLUMNS = ["comment_id", "text", "language", "sentiment"]
 SUPPORTED_LANGUAGES = ["en", "hi", "es", "ru"]
 SENTIMENT_LABELS = ["positive", "negative", "neutral", "mixed"]
 
+# Configurable warning heuristics, not universal training requirements. They only
+# produce warnings (never fail validation); adjust them to the project's needs.
 # A class smaller than this share of the largest class is reported as imbalanced.
 IMBALANCE_RATIO = 0.5
-# Below this many rows the file is only fit for smoke tests, not training/evaluation.
+# Below this many rows a warning says the file looks like a smoke-test set.
 MIN_TRAINING_ROWS = 400
 
 
@@ -41,7 +43,6 @@ def load_dataset(path: Path) -> pd.DataFrame:
     try:
         # keep_default_na=False: text such as "NA" or "null" stays as text; blanks become "".
         df = pd.read_csv(path, dtype=str, keep_default_na=False, encoding="utf-8-sig")
-        return df.fillna("")  # short rows still yield NaN for their missing trailing fields
     except pd.errors.EmptyDataError:
         raise DatasetReadError(f"File is empty: {path}") from None
     except UnicodeDecodeError as exc:
@@ -50,6 +51,11 @@ def load_dataset(path: Path) -> pd.DataFrame:
         raise DatasetReadError(f"Malformed CSV: {exc}") from None
     except OSError as exc:
         raise DatasetReadError(f"Cannot read file: {exc}") from None
+    # If every data row has more fields than the header, pandas silently turns the extra
+    # leading values into the index and shifts all columns. Reject that instead.
+    if not isinstance(df.index, pd.RangeIndex):
+        raise DatasetReadError("Malformed CSV: data rows have more fields than the header")
+    return df.fillna("")  # short rows still yield NaN for their missing trailing fields
 
 
 def _rows(mask: pd.Series) -> str:
@@ -146,8 +152,8 @@ def _distribution_warnings(df: pd.DataFrame) -> list[str]:
 
     if len(df) < MIN_TRAINING_ROWS:
         warnings.append(
-            f"Only {len(df)} records: suitable for smoke tests only, "
-            f"not for model training or evaluation (< {MIN_TRAINING_ROWS})"
+            f"Only {len(df)} records (below the configurable heuristic of {MIN_TRAINING_ROWS}): "
+            f"likely too small for model training or evaluation; treat as a smoke-test set"
         )
     return warnings
 

@@ -113,6 +113,12 @@ class ValidateDatasetTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("not valid UTF-8", result.stderr)
 
+    def test_extra_fields_on_every_row_is_malformed(self):
+        # pandas would otherwise shift the columns silently and the file would "pass".
+        result = run(self.write(HEADER + 'a1,"One.",en,positive,extra\n'))
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Malformed CSV", result.stderr)
+
     def test_no_argument_shows_usage(self):
         result = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 2)

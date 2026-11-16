@@ -12,7 +12,10 @@ __pycache__/
 .mypy_cache/
 
 # Model files and downloaded weights
-models/
+# Root-only, so backend/app/models/ (source code) stays tracked.
+/models/
+backend/trained_models/
+*.joblib
 *.safetensors
 *.pt
 *.pth
@@ -20,7 +23,11 @@ models/
 *.onnx
 
 # Datasets and generated outputs
-data/
+# Ignore all data except the synthetic smoke-test file (no real customer data).
+data/*
+!data/samples/
+data/samples/*
+!data/samples/smoke_test.csv
 artifacts/
 logs/
 
