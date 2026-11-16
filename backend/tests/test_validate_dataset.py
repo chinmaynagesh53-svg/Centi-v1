@@ -89,6 +89,18 @@ class ValidateDatasetTests(unittest.TestCase):
     def test_duplicate_text_ignores_case_and_spacing(self):
         self.assert_fails(HEADER + "".join(GOOD_ROWS) + 'a5,"great  PRODUCT, works well.",en,positive\n', "Duplicate text")
 
+    def test_duplicate_text_ignores_unicode_form(self):
+        # Composed vs decomposed accents (Spanish) and Devanagari nukta (Hindi) look identical.
+        for a, b, lang in (("Envío rápido.", "Envío rápido.", "es"),
+                           ("क़िला", "क़िला", "hi")):
+            self.assertNotEqual(a, b)
+            self.assert_fails(HEADER + "".join(GOOD_ROWS) + f'a5,"{a}",{lang},positive\na6,"{b}",{lang},positive\n',
+                              "Duplicate text")
+
+    def test_similar_but_different_texts_are_not_duplicates(self):
+        rows = 'a5,"Envío rápido.",es,positive\na6,"Envío rápido!",es,positive\n'
+        self.assertEqual(run(self.write(HEADER + "".join(GOOD_ROWS) + rows)).returncode, 0)
+
     def test_missing_value_and_short_row(self):
         self.assert_fails(HEADER + "".join(GOOD_ROWS) + 'a5,"Okay.",en\n', "Missing sentiment at CSV line(s): 6")
 

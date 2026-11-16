@@ -1,6 +1,6 @@
 # Centi V1 — Dataset Labeling Guide
 
-This guide defines how annotators assign the **overall sentiment** of a comment in Centi V1 datasets. Its purpose is consistency: two annotators reading the same comment should choose the same label.
+This guide defines how annotators assign the **overall sentiment** of a comment in Centi V1 datasets. Its purpose is consistency: two annotators reading the same comment should choose the same label. The collection, review and export process is described in [annotation_workflow.md](annotation_workflow.md).
 
 ## 1. Dataset format
 
@@ -125,7 +125,7 @@ Flag a comment for review (do not add it to the dataset until it is resolved) wh
 ### 4.6 Duplicate records
 
 - Each comment appears **once**. Do not add the same comment twice, even with a different ID.
-- Two texts that differ only in capitalisation or spacing are duplicates. The validator flags them.
+- Two texts that differ only in capitalisation, spacing or invisible differences in how accented or Hindi characters are stored (Unicode form) are duplicates. The validator flags them. Texts that differ by even one word or punctuation mark are not duplicates.
 - If a true duplicate is found, keep one record and remove the other. Never keep two copies with different labels.
 - Each `comment_id` is unique and permanent.
 

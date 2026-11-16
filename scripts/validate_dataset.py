@@ -65,6 +65,15 @@ def _rows(mask: pd.Series) -> str:
     return shown + (f" (+{len(lines) - 20} more)" if len(lines) > 20 else "")
 
 
+def normalise_for_duplicates(text: pd.Series) -> pd.Series:
+    """Comparison key for duplicate detection; the original text is never modified.
+
+    NFC makes canonically equivalent Unicode (composed vs decomposed accents or Devanagari)
+    compare equal, then whitespace is collapsed and case folded. Nothing fuzzier than that.
+    """
+    return text.str.normalize("NFC").str.split().str.join(" ").str.casefold()
+
+
 def validate(df: pd.DataFrame) -> tuple[list[str], list[str]]:
     """Return (errors, warnings). Errors fail validation; warnings do not."""
     errors: list[str] = []
@@ -117,12 +126,11 @@ def validate(df: pd.DataFrame) -> tuple[list[str], list[str]]:
         values = sorted(ids[dup_ids].unique())
         errors.append(f"Duplicate comment_id(s) {values} at CSV line(s): {_rows(dup_ids)}")
 
-    # Compare a normalised copy (collapsed whitespace, casefolded); the original text is untouched.
-    normalised = df["text"].str.split().str.join(" ").str.casefold()
+    normalised = normalise_for_duplicates(df["text"])
     dup_text = (normalised != "") & normalised.duplicated(keep=False)
     if dup_text.any():
         errors.append(
-            f"Duplicate text (ignoring case/whitespace) at CSV line(s): {_rows(dup_text)}"
+            f"Duplicate text (ignoring case/whitespace/Unicode form) at CSV line(s): {_rows(dup_text)}"
         )
 
     warnings.extend(_distribution_warnings(df))

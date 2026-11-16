@@ -10,7 +10,9 @@ from itertools import combinations
 import numpy as np
 import pandas as pd
 
-from scripts.validate_dataset import SENTIMENT_LABELS, SUPPORTED_LANGUAGES, validate
+from scripts.validate_dataset import (
+    SENTIMENT_LABELS, SUPPORTED_LANGUAGES, normalise_for_duplicates, validate,
+)
 
 SPLITS = ["train", "validation", "test"]
 DEFAULT_RATIOS = {"train": 0.70, "validation": 0.15, "test": 0.15}
@@ -26,10 +28,9 @@ class SplitError(ValueError):
 
 
 def _normalised_text(df: pd.DataFrame) -> pd.Series:
-    # Validator's duplicate-text normalisation plus NFC, which the model's preprocess also
-    # applies: texts differing only in Unicode form (e.g. composed vs decomposed accents or
-    # Devanagari) look identical to the model, so they would leak across splits.
-    return df["text"].str.normalize("NFC").str.split().str.join(" ").str.casefold()
+    # Same key as the validator's duplicate check (NFC + whitespace + casefold), which matches
+    # what the model's preprocess sees, so equivalent texts cannot leak across splits.
+    return normalise_for_duplicates(df["text"])
 
 
 def split_dataset(df: pd.DataFrame, seed: int = DEFAULT_SEED,

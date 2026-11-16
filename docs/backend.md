@@ -16,6 +16,10 @@ Workflow: **CSV input → validation → overall classification → mixed breakd
 | `scripts/train_baseline.py` | Command line: train and save the baseline |
 | `scripts/evaluate_baseline.py` | Command line: split, train on the training part, evaluate, write reports |
 | `scripts/classify_csv.py` | Command line: classify a CSV with a saved model |
+| `backend/app/services/annotation.py` | Annotation working file: review states, quality checks, progress counts, canonical export |
+| `scripts/annotation_progress.py` | Command line: annotation progress report (counts only, no text) |
+| `scripts/export_annotations.py` | Command line: export approved annotations to `comment_id,text,language,sentiment` |
+| `docs/templates/annotation_template.csv` | Header-only annotation template (see [annotation_workflow.md](annotation_workflow.md)) |
 
 The services work without an HTTP server. `backend/app/api/` is still empty: FastAPI is not installed, and adding it needs approval.
 
@@ -139,7 +143,7 @@ These numbers (400 rows, 30 per label, 30 per language) are **rules of thumb cho
 
 ### Data needed for a meaningful evaluation
 
-About **200 or more genuine labelled comments per label** (so 15% gives at least 30 in test), and enough per language that each language has at least 30 test comments. Exactly 50 per label per language (800 rows) sits right on the limit: rounding usually leaves one language with 28 or 29 test comments. Aim for roughly **60 or more per label in each of the four languages, about 1,000 rows**, including genuine `mixed` comments in every language. Comments must be real, varied and labelled with [dataset_labeling_guide.md](dataset_labeling_guide.md), not generated from templates. Template-made data scores unrealistically high because test sentences nearly copy training sentences.
+About **200 or more genuine labelled comments per label** (so 15% gives at least 30 in test), and enough per language that each language has at least 30 test comments. Exactly 50 per label per language (800 rows) sits right on the limit: rounding usually leaves one language with 28 or 29 test comments. Aim for roughly **60 or more per label in each of the four languages, about 1,000 rows**, including genuine `mixed` comments in every language. Comments must be real, varied and labelled with [dataset_labeling_guide.md](dataset_labeling_guide.md), not generated from templates. Template-made data scores unrealistically high because test sentences nearly copy training sentences. The collection and review process is in [annotation_workflow.md](annotation_workflow.md).
 
 ## Limitations
 
