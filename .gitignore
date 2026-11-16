@@ -1,0 +1,43 @@
+﻿# Python environment
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Caches
+.cache/
+.cache*/
+.pytest_cache/
+.mypy_cache/
+
+# Model files and downloaded weights
+models/
+*.safetensors
+*.pt
+*.pth
+*.bin
+*.onnx
+
+# Datasets and generated outputs
+data/
+artifacts/
+logs/
+
+# Secrets and environment variables
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Operating system
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
