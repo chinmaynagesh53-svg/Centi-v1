@@ -63,6 +63,15 @@ class IngestionTests(unittest.TestCase):
         self.assertEqual(df["processing_error"].tolist(),
                          ["duplicate comment_id", "duplicate comment_id", "missing comment_id"])
 
+    def test_ids_differing_only_by_spaces_are_duplicates(self):
+        df = ingest_csv(self.write(HEADER + 'c1,"One.",en\n c1 ,"Two.",en\nc2,"Three.",en\n'))
+        self.assertEqual(df["processing_error"].tolist(), ["duplicate comment_id", "duplicate comment_id", ""])
+        self.assertEqual(df["comment_id"].tolist(), ["c1", " c1 ", "c2"])  # original values kept
+
+    def test_repeated_column_name_rejected(self):
+        with self.assertRaisesRegex(IngestionError, r"Repeated column name.*'text'"):
+            ingest_csv(self.write('comment_id,text,text,language\nc1,"a","b",en\n'))
+
     def test_ids_assigned_from_line_numbers_when_absent(self):
         df = ingest_csv(self.write('text,language\n"One.",en\n"Two.",es\n'))
         self.assertEqual(df["comment_id"].tolist(), ["row_2", "row_3"])

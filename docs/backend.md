@@ -45,10 +45,44 @@ The services work without an HTTP server. `backend/app/api/` is still empty: Fas
 ## Input CSV
 
 - Required columns: `text` (or another name given with `--text-column`) and `language` (`en`, `hi`, `es`, `ru`).
-- `comment_id` is optional. If the column is missing, IDs `row_<CSV line number>` are assigned. They stay the same for the same file.
+- `comment_id` is optional. If the column is missing, IDs `row_<n>` are assigned by record position: the first record is `row_2`, the same numbering the validator uses. It matches the file's line number only when there are no blank lines or multi-line comments. IDs stay the same for the same file.
 - Other columns (for example `sentiment`) are kept unchanged.
-- Whole-file errors stop processing: not `.csv`, over 50 MB, missing, empty, not UTF-8, malformed, missing required columns, or the input already has an output column name.
-- Row errors never drop the row. Possible row errors: missing or duplicate `comment_id`, empty text, missing or unsupported language. Such a row is exported with `processing_error` set and no prediction.
+- Whole-file errors stop processing: not `.csv`, over 50 MB, missing, empty, not UTF-8, malformed, a repeated column name, missing required columns, or the input already has an output column name.
+- Row errors never drop the row. Possible row errors: missing or duplicate `comment_id` (IDs that differ only by surrounding spaces count as duplicates), empty text, and missing or unsupported language. Such a row is exported with `processing_error` set and no prediction.
+- Completely blank lines are not records, so they are skipped.
+
+## Processing outcomes
+
+Every input record appears exactly once in the output, in the same order. Each record has one of these outcomes:
+
+| Outcome | `overall_sentiment` | `breakdown_status` | `processing_error` |
+|---|---|---|---|
+| Classified (not mixed) | label | `not_applicable` | empty |
+| Classified as mixed, with breakdown | `mixed` | `ok` | empty |
+| Classified as mixed, breakdown unavailable | `mixed` | `unavailable` | empty |
+| Classified as mixed, breakdown failed or rejected | `mixed` | `flagged` (reason in `breakdown_note`) | empty |
+| Unsupported or missing language | empty | empty | `unsupported language` / `missing language` |
+| Invalid input | empty | empty | `empty text`, `missing comment_id`, `duplicate comment_id` |
+| Model prediction failed | empty | empty | `prediction failed (<error type>)` |
+
+- **Primary sentiment and breakdown are separate.** A breakdown failure never removes or changes the overall label. It only sets `flagged` and a note.
+- **Failures are never turned into a label.** A failed row keeps `overall_sentiment` empty; it is never set to `neutral`. Only the exception type is recorded, because a model's error message may quote the comment.
+- **One bad row does not stop the others.** If the model fails on the batch, each valid row is retried once on its own. Only that row's failure is recorded.
+- **What stops the whole run:** whole-file errors (see above), a model that returns a different number of predictions than inputs (rows could no longer be matched to results), and an output file that fails reconciliation. `classify_csv.py` exits with code 1 for model problems and 2 for file problems.
+- **Nothing classified:** if no record was classified (every row invalid, or every prediction failed), `classify_csv.py` still writes the output CSV and prints the summary, then exits with code 3, so automation does not report the run as a success. A run where only some rows fail exits with 0; check `processing_error` in the summary.
+- **Language handling:** only the `language` column is checked; the language is not detected from the text. Codes must be exactly `en`, `hi`, `es` or `ru` (`EN` or ` en` count as unsupported). Rows with an unsupported language are exported unclassified.
+- **Uncertain results:** there is no uncertainty threshold, and none is invented. Every prediction keeps its label, and the model's probability is exported in `confidence` so low-confidence rows can be filtered. For the breakdown, `flagged` is the uncertain or rejected state.
+
+### Verifying input/output reconciliation
+
+After writing, `process_csv` reads the output file back and checks that its `comment_id` list equals the input records, in order. If not, it raises an error. The summary printed by `classify_csv.py` holds only counts:
+
+- `rows` = number of input records = number of output rows
+- `classified + invalid = rows`
+- sum of `breakdown_status` counts = `classified`
+- sum of `processing_error` counts = `invalid`
+
+To check by hand: the output has the same number of data rows as the input, and its first columns are the input columns with unchanged values.
 
 ## Output CSV schema
 
@@ -61,7 +95,7 @@ The output contains all original columns, in their original order and with their
 | `breakdown_status` | `not_applicable` (not mixed), `ok`, `unavailable` (no extractor configured), `flagged` (extraction rejected). |
 | `sentiment_breakdown` | JSON list `[{"text": "...", "sentiment": "positive"}, ...]`, only when status is `ok`. Otherwise empty. |
 | `breakdown_note` | Why a breakdown is unavailable or flagged. |
-| `processing_error` | Why a row was not classified. Empty for valid rows. |
+| `processing_error` | Why a row was not classified: an input problem, or `prediction failed (<error type>)`. Empty for classified rows. |
 
 ## Mixed breakdown: current status
 

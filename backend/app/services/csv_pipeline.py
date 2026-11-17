@@ -9,25 +9,52 @@ from pathlib import Path
 import pandas as pd
 
 from backend.app.models.base import SentimentClassifier
-from backend.app.schemas.sentiment import OUTPUT_COLUMNS
+from backend.app.schemas.sentiment import OUTPUT_COLUMNS, Prediction
 from backend.app.services.ingestion import IngestionError, ingest_csv
 from backend.app.services.mixed_breakdown import BreakdownExtractor, run_breakdown
+from scripts.validate_dataset import load_dataset
+
+
+def _predict(classifier: SentimentClassifier, texts: list[str]) -> list[Prediction | str]:
+    """One Prediction per text, or the failure reason for that text.
+
+    A failing batch is retried row by row, so one bad row cannot stop the others. Only the exception type is
+    kept: a model's error message may quote the comment.
+    """
+    try:
+        predictions = classifier.predict(texts)
+    except Exception:
+        predictions = None
+    if predictions is not None:
+        if len(predictions) != len(texts):  # rows can no longer be matched to predictions: stop the run
+            raise RuntimeError("Classifier returned a different number of predictions than inputs")
+        return predictions
+    results = []
+    for text in texts:
+        try:
+            [prediction] = classifier.predict([text])
+            results.append(prediction)
+        except Exception as exc:
+            results.append(f"prediction failed ({type(exc).__name__})")
+    return results
 
 
 def classify_frame(df: pd.DataFrame, classifier: SentimentClassifier,
                    extractor: BreakdownExtractor | None = None,
                    text_column: str = "text") -> pd.DataFrame:
     """Add the output columns to an ingested frame. Every row is kept. Only valid rows are classified, each once."""
+    if not df.index.is_unique:
+        raise ValueError("Frame index must be unique so each result goes to exactly one row")
     out = df.copy()
     for col in OUTPUT_COLUMNS[:-1]:  # processing_error already exists
         out[col] = ""
     valid = out["processing_error"] == ""
     texts = out.loc[valid, text_column].tolist()
-    predictions = classifier.predict(texts)
-    if len(predictions) != len(texts):
-        raise RuntimeError("Classifier returned a different number of predictions than inputs")
 
-    for idx, text, pred in zip(out.index[valid], texts, predictions):
+    for idx, text, pred in zip(out.index[valid], texts, _predict(classifier, texts)):
+        if isinstance(pred, str):  # never replaced by a default label
+            out.at[idx, "processing_error"] = pred
+            continue
         breakdown = run_breakdown(text, pred.label, extractor)
         out.at[idx, "overall_sentiment"] = pred.label
         out.at[idx, "confidence"] = f"{pred.confidence:.4f}"
@@ -56,6 +83,9 @@ def process_csv(input_path: Path, output_path: Path, classifier: SentimentClassi
         raise IngestionError(f"Output file already exists: {output_path}")
     result = classify_frame(ingest_csv(input_path, text_column), classifier, extractor, text_column)
     export_csv(result, output_path)
+    # Reconciliation: the written file must hold every input record once, in the same order.
+    if load_dataset(output_path)["comment_id"].tolist() != result["comment_id"].tolist():
+        raise RuntimeError(f"Output file {output_path} does not match the input records; do not use it")
     classified = result["overall_sentiment"] != ""
     return {
         "rows": len(result),
@@ -63,4 +93,5 @@ def process_csv(input_path: Path, output_path: Path, classifier: SentimentClassi
         "invalid": int((~classified).sum()),
         "overall_sentiment": dict(Counter(result.loc[classified, "overall_sentiment"])),
         "breakdown_status": dict(Counter(result.loc[classified, "breakdown_status"])),
+        "processing_error": dict(Counter(result.loc[~classified, "processing_error"])),
     }

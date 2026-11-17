@@ -3,7 +3,9 @@
 Usage:
     python scripts/classify_csv.py input.csv output.csv --model-dir backend/trained_models/tfidf_logreg_v1
 
-Exit codes: 0 = done, 1 = model could not be loaded, 2 = input/output file problem.
+Exit codes: 0 = done, 1 = model could not be loaded or broke its contract, 2 = input/output file problem,
+3 = output written but no record was classified (every row invalid or failed; see the summary).
+Rows whose prediction failed are still exported, with `processing_error` set; the summary counts them.
 Everything runs locally. Only counts are printed, never comment text.
 """
 
@@ -39,7 +41,13 @@ def main(argv: list[str] | None = None) -> int:
     except (IngestionError, OSError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
+    except RuntimeError as exc:  # model broke its contract, or the written file failed reconciliation
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
     print(json.dumps(summary, indent=2))
+    if summary["classified"] == 0:  # so automation cannot report a run that classified nothing as a success
+        print("ERROR: no record was classified; see processing_error in the summary and output", file=sys.stderr)
+        return 3
     return 0
 
 

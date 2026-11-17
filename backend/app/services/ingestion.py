@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 from pathlib import Path
 
 import pandas as pd
@@ -31,6 +32,10 @@ def ingest_csv(path: Path, text_column: str = "text") -> pd.DataFrame:
     except DatasetReadError as exc:
         raise IngestionError(str(exc)) from None
 
+    with path.open(encoding="utf-8-sig", newline="") as f:  # pandas silently renames a repeated header to "x.1"
+        header = next(csv.reader(f), [])
+    if repeated := sorted({c for c in header if header.count(c) > 1}):
+        raise IngestionError(f"Repeated column name(s) {repeated}; each column must have a unique name")
     missing = [c for c in (text_column, "language") if c not in df.columns]
     if missing:
         raise IngestionError(f"Missing required column(s): {', '.join(missing)}")
@@ -41,13 +46,14 @@ def ingest_csv(path: Path, text_column: str = "text") -> pd.DataFrame:
         raise IngestionError("CSV has no records")
 
     if "comment_id" not in df.columns:
-        # CSV line number (header = line 1): stable for the same file, traceable back to the source.
+        # Record position, numbered like the validator's line numbers (first record = row_2). It equals the
+        # file line number only when there are no blank lines or multi-line quoted texts. Stable for the same file.
         df.insert(0, "comment_id", [f"row_{i + 2}" for i in range(len(df))])
 
     ids, lang, text = df["comment_id"].str.strip(), df["language"], df[text_column]
     checks = [
         (ids == "", "missing comment_id"),
-        ((ids != "") & df["comment_id"].duplicated(keep=False), "duplicate comment_id"),
+        ((ids != "") & ids.duplicated(keep=False), "duplicate comment_id"),  # "c1" and " c1" are the same ID
         (text.str.strip() == "", "empty text"),
         (lang.str.strip() == "", "missing language"),
         ((lang.str.strip() != "") & ~lang.isin(SUPPORTED_LANGUAGES), "unsupported language"),
