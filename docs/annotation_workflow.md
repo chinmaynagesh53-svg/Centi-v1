@@ -367,6 +367,7 @@ Editing it would break all four and lose the baseline. Every change is made in a
 | 0 | — | `review_01_duplicates_resolved.csv` (frozen) | — | — |
 | 1 | a person | `worksheets\privacy_review_196.csv` | the same worksheet, decisions filled in | 21 |
 | 2 | `privacy_review.py` | frozen file + filled privacy worksheet | `review_03_privacy.csv` + `review_03_privacy_log.csv` | 21 |
+| 2b | a person, then `privacy_review.py` | `worksheets\privacy_review_pilot_56.csv` filled in; `review_03_privacy.csv` | `review_03b_privacy_pilot.csv` + its log; then fill the pilot provenance by hand in a numbered copy | 18, 21 |
 | 3 | `second_review.py create` | `review_03_privacy.csv` | `worksheets\second_review_01.csv` | 22 |
 | 4 | the second annotator | `second_review_01.csv` | the same worksheet, labels filled in | 22 |
 | 5 | `second_review.py transfer` | `review_03_privacy.csv` + filled second-review worksheet | `review_04_second_review.csv` | 22 |
@@ -374,7 +375,7 @@ Editing it would break all four and lose the baseline. Every change is made in a
 | 7 | a person (adjudicator) | copy of `review_04_second_review.csv` | `review_05_adjudicated.csv`, edited by hand | 10, 12 |
 | 8 | `dataset_manifest.py snapshot` | the newest file | a new manifest under `data\manifests\` | 23 |
 
-**Privacy comes before the second annotator.** The second annotator must never receive text whose privacy review is not complete. `second_review.py create` leaves out every record whose `anonymized` is not `yes` or `not_needed`, and prints how many it withheld. `transfer` refuses such records too. Records marked `exclude`, or still pending, therefore never reach the second annotator. The 56 pilot records are not in `privacy_review_196.csv`: they stay withheld until a person records their privacy decision and provenance.
+**Privacy comes before the second annotator.** The second annotator must never receive text whose privacy review is not complete. `second_review.py create` leaves out every record whose `anonymized` is not `yes` or `not_needed`, and prints how many it withheld. `transfer` refuses such records too. Records marked `exclude`, or still pending, therefore never reach the second annotator. The 56 pilot records are not in `privacy_review_196.csv`. Their own worksheet, `privacy_review_pilot_56.csv`, has the same columns and is blank. They stay withheld until a person records their privacy decisions there (step 2b) and fills in their provenance (source category, collection date, source reference, permission, collection method) from the original source. Nothing is invented: unknown provenance stays blank and keeps the record blocked.
 
 **Hand edits (step 7, and any manual fix) always go into a copy with a new name.** `Copy-Item` would silently replace an existing file, so check first:
 
@@ -515,11 +516,19 @@ Only the readiness audit decides whether the data is ready. Reaching the guide d
 
 ## 24. The evaluation pipeline (frozen set → training → evaluation)
 
-`scripts/eval_pipeline.py` joins the existing pieces: the dataset manifest (section 23), the frozen evaluation set (section 23) and the TF-IDF model. It adds no new selection or metric logic.
+`scripts/eval_pipeline.py` joins the existing pieces: the dataset manifest (section 23), the frozen evaluation set (section 23) and the two models, TF-IDF (default) and XLM-R (`--model-type xlmr`). It adds no new selection or metric logic. Both models go through exactly the same checks.
 
 **Pipeline readiness is not evaluation readiness.**
 - *Pipeline readiness* means the tools work and refuse bad inputs. This is tested with synthetic fixtures only.
 - *Evaluation readiness* means a canonical frozen set exists. Today there is none: the canonical eligible count is 0, so `freeze` refuses and every pipeline command refuses with "no frozen evaluation set". **No real evaluation has been run.**
+
+**Reviewing the existing records is not enough.** Even if all 252 active records were privacy-cleared, independently reviewed and approved, `freeze` would still refuse with 24 blockers (checked in memory on 2026-11-17, nothing written):
+- only 252 records, against the 400 minimum;
+- the labels fall short of the roughly 200 each needs: positive 55, negative 117, neutral 58, mixed 22;
+- the languages fall short of the roughly 200 each needs: en 101, hi 23, es 84, ru 44;
+- the test part would have no Hindi positive, neutral or mixed record, and no Russian mixed one.
+
+So a real evaluation also needs **more collected, reviewed comments**. `dataset_manifest.py status` lists what is still missing per language × label.
 
 ### How a set becomes eligible, and the order of steps
 
@@ -532,7 +541,20 @@ Only the readiness audit decides whether the data is ready. Reaching the guide d
 .venv\Scripts\python.exe scripts\eval_pipeline.py check    --dataset data\manifests\DATASET.json --eval-set data\evaluation\eval_v1\manifest.json
 .venv\Scripts\python.exe scripts\eval_pipeline.py train    --dataset data\manifests\DATASET.json --eval-set data\evaluation\eval_v1\manifest.json --out artifacts\evaluations\tfidf_v1
 .venv\Scripts\python.exe scripts\eval_pipeline.py evaluate --dataset data\manifests\DATASET.json --eval-set data\evaluation\eval_v1\manifest.json --model artifacts\evaluations\tfidf_v1 --out artifacts\evaluations\tfidf_v1_eval_1
+.venv\Scripts\python.exe scripts\eval_pipeline.py train    --dataset data\manifests\DATASET.json --eval-set data\evaluation\eval_v1\manifest.json --out artifacts\evaluations\xlmr_v1 --model-type xlmr
+.venv\Scripts\python.exe scripts\eval_pipeline.py evaluate --dataset data\manifests\DATASET.json --eval-set data\evaluation\eval_v1\manifest.json --model artifacts\evaluations\xlmr_v1 --out artifacts\evaluations\xlmr_v1_eval_1
 ```
+
+Both models train on exactly the same rows: the canonical pool minus the frozen set. XLM-R keeps the M9 settings and takes its best epoch on a seeded, stratified 15 % validation slice *of those rows*, never on the frozen set. It needs the base model `FacebookAI/xlm-roberta-base` in the local Hugging Face cache, because it never downloads anything, and at least 5 GB of free RAM plus page file. Otherwise it refuses. On CPU, M9 and M10 took 20–25 minutes for about 140 training records over 10 epochs. Time grows roughly in proportion to the number of records.
+
+### Which workflows are protected
+
+| Workflow | Status | Use for |
+|---|---|---|
+| `eval_pipeline.py check / train / evaluate` (TF-IDF and XLM-R) | **Protected**: manifest, frozen set, leakage, artifact hashes, provenance, no overwriting | All real evaluations and model comparisons |
+| `eval_set.py evaluate --train` | Partly protected: frozen set and leakage are checked, but there is no model provenance | Scoring predictions from a model trained elsewhere |
+| `train_baseline.py`, `evaluate_baseline.py` | **Legacy**: own split, any CSV, no frozen set | Development only; results are not frozen-set evaluations |
+| `run_experiment_m9.py`, `run_error_analysis_m10.py`, `run_tfidf_investigation_m11.py` | **Historical**: single-reviewed data, refuse to write into their finished folders | Reproducing M9–M11 only; never model selection |
 
 ### What every command checks first (and refuses if any fails)
 
@@ -556,7 +578,7 @@ It refuses any of these:
 - a model without `training_provenance.json` (for example one made by `train_baseline.py`), because its training data cannot be checked;
 - a model trained against a different frozen set;
 - any recorded training ID or text hash that is an evaluation member;
-- a model file that is missing, changed, or not the one the provenance names.
+- a model file that is missing, changed, or not the one the provenance names. For XLM-R, every saved file (weights, config, tokenizer) is hash-checked, and any extra file is refused.
 
 It writes `evaluation.json` and `predictions.csv` (`comment_id,predicted`, no text). `evaluation.json` records:
 - the run ID and time;
@@ -575,7 +597,7 @@ It writes `evaluation.json` and `predictions.csv` (`comment_id,predicted`, no te
 
 ### Limitations
 
-- Only TF-IDF is trained by the pipeline. XLM-R predictions can be scored with `eval_set.py evaluate --train`, which checks leakage but records no model provenance.
+- The XLM-R path is tested only with a tiny randomly initialised model on synthetic records. A real-size fine-tune has not been run through it, because there is no frozen set.
 - Leakage checks find identical IDs and normalised text, not paraphrases.
 - `evaluate` does not retrain the model to prove the training run reproduces. It verifies the saved model file by hash.
 - One evaluation does not select a production model (section 5 of `CLAUDE.md`). Overall metrics say nothing about the mixed breakdown.

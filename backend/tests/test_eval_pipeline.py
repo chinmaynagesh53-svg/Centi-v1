@@ -9,13 +9,15 @@ from unittest import mock
 import pandas as pd
 
 from backend.tests.test_eval_set import Folder, big_pool
+from backend.app.models import xlm_roberta as xr
 from scripts import dataset_manifest as dm
 from scripts import eval_pipeline as ep
 from scripts import eval_set as es
 from scripts.validate_dataset import load_dataset
 
 
-class PipelineTests(Folder):
+class Fixture(Folder):
+    """A frozen canonical set and a dataset manifest made from 960 synthetic records."""
     @classmethod
     def setUpClass(cls):
         cls.pool = big_pool().assign(notes="from src.csv")
@@ -47,6 +49,8 @@ class PipelineTests(Folder):
         ep.train(self.ds, self.manifest, out)
         return out
 
+
+class PipelineTests(Fixture):
     def test_train_and_evaluate_record_provenance(self):
         self.assertEqual(self.run_cli("check"), 0)
         model = self.dir / "artifacts" / "model"
@@ -184,6 +188,69 @@ class PipelineTests(Folder):
             self.refused(ep.train, self.ds, self.manifest, self.dir / "artifacts" / "m", match="nothing written")
         self.assertFalse((self.dir / "artifacts" / "m").exists())
         self.assertEqual(len(list((self.dir / "artifacts").glob(".m.incomplete-*"))), 1)  # kept for inspection
+
+
+def tiny_xlmr_base():
+    """A tiny, randomly initialised XLM-R with the real (locally cached) tokenizer: fast, offline, no base weights."""
+    from huggingface_hub import snapshot_download
+    from transformers import AutoTokenizer, XLMRobertaConfig, XLMRobertaForSequenceClassification
+
+    from scripts.validate_dataset import SENTIMENT_LABELS
+    try:
+        local = snapshot_download(xr.BASE_MODEL, local_files_only=True,
+                                  allow_patterns=["sentencepiece.bpe.model", "tokenizer.json", "tokenizer_config.json"])
+    except Exception as exc:  # not cached on this machine
+        raise unittest.SkipTest(f"XLM-R tokenizer not in the local cache: {exc}")
+    tok = AutoTokenizer.from_pretrained(local)
+    cfg = XLMRobertaConfig(vocab_size=len(tok), hidden_size=8, num_hidden_layers=1, num_attention_heads=2,
+                           intermediate_size=16, max_position_embeddings=xr.CONFIG["max_length"] + 2, num_labels=4,
+                           id2label=dict(enumerate(SENTIMENT_LABELS)),
+                           label2id={lb: i for i, lb in enumerate(SENTIMENT_LABELS)})
+    return tok, XLMRobertaForSequenceClassification(cfg), "tiny-test"
+
+
+class XlmrPipelineTests(Fixture):
+    """XLM-R goes through the same model-independent checks tested above; this covers what differs."""
+    def setUp(self):
+        super().setUp()
+        for patch in (mock.patch.object(xr, "load_base", tiny_xlmr_base), mock.patch.object(xr, "MIN_MEMORY_GB", 0),
+                      mock.patch.dict(xr.CONFIG, epochs=2, batch_size=64)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_xlmr_trains_and_evaluates_with_the_same_safeguards(self):
+        model = self.dir / "artifacts" / "xlmr"
+        self.assertEqual(self.run_cli("train", "--out", model, "--model-type", "xlmr"), 0)
+        prov = json.loads((model / ep.PROVENANCE).read_text(encoding="utf-8"))
+        members = {m["comment_id"] for m in json.loads(self.manifest.read_text(encoding="utf-8"))["members"]}
+        self.assertEqual(prov["model"]["name"], xr.MODEL_NAME)
+        self.assertFalse(set(prov["training"]["comment_ids"]) & members)
+        self.assertEqual(prov["model"]["training"]["rows"] + prov["model"]["training"]["validation_rows"],
+                         prov["training"]["rows"])  # validation slice comes from the training data only
+        self.assertEqual(prov["model"]["config"]["epochs"], 2)
+
+        r = ep.evaluate(self.ds, self.manifest, model, self.dir / "artifacts" / "run")
+        self.assertEqual(r["sample_count"], len(members))
+        self.assertEqual(r["model"]["name"], xr.MODEL_NAME)
+        self.assertIn("macro_f1", r["metrics"]["overall"])
+
+        # Leakage, changed or extra files: refused exactly as for TF-IDF.
+        good = (model / ep.PROVENANCE).read_text(encoding="utf-8")
+        p = json.loads(good)
+        p["training"]["comment_ids"].append(next(iter(members)))
+        (model / ep.PROVENANCE).write_text(json.dumps(p), encoding="utf-8")
+        self.refused(ep.evaluate, self.ds, self.manifest, model, self.dir / "artifacts" / "r2", match="LEAKAGE")
+        (model / ep.PROVENANCE).write_text(good, encoding="utf-8")
+        for f in ("config.json", xr.WEIGHTS_FILE):
+            original = (model / f).read_bytes()
+            (model / f).write_bytes(original + b" ")
+            self.refused(ep.evaluate, self.ds, self.manifest, model, self.dir / "artifacts" / "r2",
+                         match="model artifact missing or invalid")
+            (model / f).write_bytes(original)
+        (model / "extra.bin").write_bytes(b"x")
+        self.refused(ep.evaluate, self.ds, self.manifest, model, self.dir / "artifacts" / "r2",
+                     match="model artifact missing or invalid")
+        self.assertFalse((self.dir / "artifacts" / "r2").exists())
 
 
 if __name__ == "__main__":

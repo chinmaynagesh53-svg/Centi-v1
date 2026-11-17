@@ -269,13 +269,13 @@ The procedures, with commands, are in [annotation_workflow.md](annotation_workfl
 
 ## Evaluation pipeline (M14)
 
-`scripts/eval_pipeline.py` (`check`, `train`, `evaluate`) connects the dataset manifest, the frozen evaluation set and the TF-IDF model. Every command refuses unless:
+`scripts/eval_pipeline.py` (`check`, `train [--model-type tfidf|xlmr]`, `evaluate`) connects the dataset manifest, the frozen evaluation set and both models. XLM-R is in `backend/app/models/xlm_roberta.py`, which has the same interface as `TfidfBaseline` and hash-checks every saved file. Every command refuses unless:
 - the dataset manifest matches its files and has no provenance problems;
 - the frozen set is canonical, unchanged and still eligible.
 
 `train` excludes every frozen member by ID and by normalised text, and records hashes-only provenance. `evaluate` refuses models without that provenance, models trained against another set, and models with leaked or changed files. It writes a run record with the model, set and dataset hashes, the counts and the metrics. Full procedure: [annotation_workflow.md](annotation_workflow.md), section 24.
 
-The pipeline is tested with synthetic fixtures only. No canonical frozen set exists yet, so it refuses every real run and **no real evaluation has been performed**.
+The pipeline is tested with synthetic fixtures only. No canonical frozen set exists yet, so it refuses every real run and **no real evaluation has been performed**. Reviewing all 252 active records would still not allow a valid set: more data must be collected. The table of protected and legacy workflows, and the numbers behind that, are in section 24.
 
 ## Limitations
 

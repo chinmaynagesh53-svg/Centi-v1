@@ -5,9 +5,10 @@ Usage:
     python scripts/eval_pipeline.py check --dataset data/manifests/DATASET.json \
         --eval-set data/evaluation/eval_v1/manifest.json
 
-    # Train TF-IDF + LR on the canonical eligible pool minus every frozen evaluation record
+    # Train TF-IDF + LR (default) or XLM-R (--model-type xlmr) on the canonical eligible pool minus
+    # every frozen evaluation record
     python scripts/eval_pipeline.py train --dataset DATASET.json --eval-set EVAL/manifest.json \
-        --out artifacts/evaluations/tfidf_v1
+        --out artifacts/evaluations/tfidf_v1 [--model-type xlmr]
 
     # Evaluate that model on the frozen set; writes evaluation.json + predictions.csv (no text)
     python scripts/eval_pipeline.py evaluate --dataset DATASET.json --eval-set EVAL/manifest.json \
@@ -45,7 +46,7 @@ import sklearn
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))  # make `backend` and `scripts` importable
 
-from backend.app.models.tfidf_baseline import METADATA_FILE, MODEL_NAME, TfidfBaseline  # noqa: E402
+from backend.app.models import tfidf_baseline as tf, xlm_roberta as xr  # noqa: E402
 from scripts import dataset_manifest as dm, eval_set as es  # noqa: E402
 from scripts.evaluate_baseline import _round  # noqa: E402
 from scripts.validate_dataset import (  # noqa: E402
@@ -57,6 +58,9 @@ OUTPUT_ROOT = ROOT / "artifacts" / "evaluations"
 PROVENANCE = "training_provenance.json"
 TRAIN_FORMAT = "centi-training-run/1"
 RUN_FORMAT = "centi-evaluation-run/1"
+MODELS = {"tfidf": tf.TfidfBaseline, "xlmr": xr.XlmRoberta}  # --model-type -> class
+BY_NAME = {tf.MODEL_NAME: tf.TfidfBaseline, xr.MODEL_NAME: xr.XlmRoberta}  # provenance model name -> class
+METADATA_FILE = tf.METADATA_FILE  # both models write metadata.json holding the weights' "sha256"
 CONFIG_KEYS = ("tfidf__analyzer", "tfidf__ngram_range", "tfidf__sublinear_tf",
                "clf__C", "clf__class_weight", "clf__max_iter")
 
@@ -172,7 +176,7 @@ def _dist(df: pd.DataFrame) -> dict:
             "language": {lg: int((df["language"] == lg).sum()) for lg in SUPPORTED_LANGUAGES}}
 
 
-def train(dataset: Path, eval_manifest: Path, out: Path) -> dict:
+def train(dataset: Path, eval_manifest: Path, out: Path, model_type: str = "tfidf") -> dict:
     _check_out(out)
     inp = check_inputs(dataset, eval_manifest)
     pool = es.eligible_pool(inp["work"], include_single=False)
@@ -182,14 +186,18 @@ def train(dataset: Path, eval_manifest: Path, out: Path) -> dict:
     if len(data) < MIN_TRAINING_ROWS:
         raise Refused(f"only {len(data)} canonical training records outside the frozen set (< {MIN_TRAINING_ROWS})")
     try:
-        model = TfidfBaseline.train(data)
-    except ValueError as exc:
+        model = MODELS[model_type].train(data)
+    except (ValueError, OSError) as exc:  # OSError: XLM-R base model missing from the local cache
         raise Refused(str(exc)) from None
-    params = model.pipeline.get_params()
+    if model_type == "tfidf":
+        params = model.pipeline.get_params()
+        about = {"name": tf.MODEL_NAME, "sklearn_version": sklearn.__version__,
+                 "config": {k: params[k] for k in CONFIG_KEYS}}
+    else:
+        about = {"name": xr.MODEL_NAME, **model.info}
     record = {
         "format": TRAIN_FORMAT, "created_utc": _now(),
-        "model": {"name": MODEL_NAME, "sklearn_version": sklearn.__version__,
-                  "config": {k: params[k] for k in CONFIG_KEYS}},
+        "model": about,
         "dataset": inp["dataset"], "eval_set": inp["eval_set"],
         "training": {"rule": "export_canonical() eligible pool (two independent annotators) minus every frozen "
                              "evaluation member, matched by comment_id and by normalised text",
@@ -223,13 +231,16 @@ def evaluate(dataset: Path, eval_manifest: Path, model_dir: Path, out: Path) -> 
         leaked_ids = sorted(set(prov["training"]["comment_ids"]) & inp["ids"])
         leaked_text = len(set(prov["training"]["normalised_text_sha256"]) & inp["norm"])
         model_sha = prov["model"]["model_sha256"]
+        model_cls = BY_NAME.get(prov["model"]["name"])
     except (KeyError, TypeError):
         raise Refused(f"training provenance is incomplete or corrupted: {prov_path}") from None
     if leaked_ids or leaked_text:
         raise Refused(f"LEAKAGE: the model's training data contains {len(leaked_ids)} evaluation comment_id(s) "
                       f"{leaked_ids[:10]} and {leaked_text} evaluation text(s) (normalised)")
+    if model_cls is None:
+        raise Refused(f"unknown model type in {prov_path}: {prov['model']['name']!r}")
     try:
-        model = TfidfBaseline.load(model_dir)  # checks file hash, scikit-learn version and the four labels
+        model = model_cls.load(model_dir)  # checks file hashes and the four labels (TF-IDF: also sklearn version)
         saved_sha = json.loads((model_dir / METADATA_FILE).read_text(encoding="utf-8"))["sha256"]
     except (OSError, ValueError, KeyError, AttributeError) as exc:
         raise Refused(f"model artifact missing or invalid in {model_dir}: {exc}") from None
@@ -257,10 +268,11 @@ def evaluate(dataset: Path, eval_manifest: Path, model_dir: Path, out: Path) -> 
             "dataset manifest matches every file and record; provenance check found no problems",
             "frozen set unchanged, valid, canonical and every member still eligible",
             "model trained against this frozen set; no training ID or normalised text is an evaluation member",
-            "model file matches its recorded sha256, scikit-learn version and four labels",
+            "model files match their recorded sha256 and predict exactly the four labels",
         ],
         "limitations": [
-            "TF-IDF training is deterministic, but this run did not retrain the model to confirm it.",
+            "TF-IDF training is deterministic; XLM-R training is seeded but not guaranteed bit-identical on CPU. "
+            "This run did not retrain the model to confirm either.",
             "Leakage checks cover identical IDs and normalised text, not paraphrases or near-duplicates.",
             "Overall four-class metrics say nothing about mixed-sentiment breakdown quality.",
             "This is one model's evaluation; it does not select a production model.",
@@ -285,6 +297,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--eval-set", type=Path, required=True, help="frozen set's manifest.json (eval_set.py freeze)")
     parser.add_argument("--model", type=Path, help="evaluate: folder written by `train`")
     parser.add_argument("--out", type=Path, help="train/evaluate: new folder under artifacts/evaluations/")
+    parser.add_argument("--model-type", choices=sorted(MODELS), default="tfidf", help="train: which model")
     args = parser.parse_args(argv)
     if args.mode != "check" and not args.out:
         parser.error(f"{args.mode} needs --out")
@@ -297,7 +310,7 @@ def main(argv: list[str] | None = None) -> int:
                   f"({inp['eval_set']['records']} records) verified. This checks the pipeline's inputs only; "
                   "the set's own warnings (evaluate) say whether its metrics are reliable.")
         elif args.mode == "train":
-            r = train(args.dataset, args.eval_set, args.out)
+            r = train(args.dataset, args.eval_set, args.out, args.model_type)
             print(f"Trained on {r['training']['rows']} records (frozen members excluded: {r['training']['excluded']}); "
                   f"saved to {args.out}. Not evaluated yet.")
         else:
