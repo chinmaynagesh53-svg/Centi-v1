@@ -6,16 +6,17 @@ The **label definitions** are in [dataset_labeling_guide.md](dataset_labeling_gu
 
 ## 1. The goal
 
-Collect **60 approved comments for every language and label pair**:
+There is **no fixed dataset size**. The project no longer requires 960 comments; the progress report's 60-per-language-and-label figure is only a rough collection guide, not a requirement and not proof of adequacy (section 23 separates the guide, evaluation adequacy and record eligibility). The dataset is ready for training when the readiness audit (section 17) says so, and that depends on:
 
-|  | positive | negative | neutral | mixed | Total |
-|---|---:|---:|---:|---:|---:|
-| English (`en`) | 60 | 60 | 60 | 60 | 240 |
-| Hindi (`hi`) | 60 | 60 | 60 | 60 | 240 |
-| Spanish (`es`) | 60 | 60 | 60 | 60 | 240 |
-| Russian (`ru`) | 60 | 60 | 60 | 60 | 240 |
+- **Reviewed data quality:** only approved, valid records count. Source-provided labels never do.
+- **Coverage:** enough reviewed examples of every label in every language for the held-out test set to measure them. The audit reports the shortfall per label and language.
+- **Duplicate resolution:** no unresolved duplicates within or across files.
+- **Valid splits:** the train/validation/test split succeeds with the existing minimums.
+- **Honest limitations:** whatever remains weak (for example Hindi, or single-reviewed labels) is stated in the evaluation report, not hidden.
 
-That makes about **960 comments**. This number is a starting target chosen for this project. Reaching it does **not** prove the dataset is good enough; only the later evaluation results can show that. You will usually have to collect more than 960, because some comments will be rejected and some labels will turn out to be rarer than others (genuine `mixed` comments are often the hardest to find).
+Never invent examples or force an artificial balance to reach a number.
+
+**Single-reviewed vs independently verified.** A record is *independently verified* (`approved`) only when two different people labelled it without seeing each other's label. A record labelled by one person (`approved_single_review`) is a reviewed record, but nobody has checked that label; agreeing with the collector's source label does not count as a check, because the collector is the same person. Single-reviewed records are left out of the default export, and every result that uses them must say so.
 
 ## 2. Where the files live
 
@@ -135,7 +136,7 @@ The adjudicator (normally the project owner, or an experienced third person) han
 
 1. Read the comment, both labels and any notes, and check them against the labelling guide.
 2. Decide the final label and enter it in `adjudicated_label`, with your initials in `adjudicator`. The final label may differ from both annotators if the guide clearly supports it (e.g. one said `positive`, the other `negative`, but the comment contains both → `mixed`).
-3. **Explain in `notes`** whenever the final label is not simply the annotators' answer: when the annotators disagreed, when you overrule two annotators who agreed, or when you overrule the only annotator of a single-reviewed record. Write the reason, not the comment (e.g. "sarcasm: praise is ironic"). Without that note the record is blocked. Your label is never changed back.
+3. **Explain in `notes`** whenever the final label is not simply the annotators' answer: when the annotators disagreed, when you overrule two annotators who agreed, or when you overrule the only annotator of a single-reviewed record. Add it as a part that starts with `adjudication:`, for example `adjudication: sarcasm, praise is ironic`. If `notes` already holds text, add it after a ` | ` separator. Write the reason, not the comment. Only an `adjudication:` part with a real reason counts. Any other text in `notes` does not, including source details, duplicate warnings and reviewer notes that a tool added. Without that part the record is blocked. Your label is never changed back.
 4. If it is still unclear after discussion, set `review_status` to `rejected` rather than guessing (labelling guide, section 4.5). Rejected rows stay in the working file as a record, but are never exported.
 5. If it is settled, clear `uncertain` (blank or `no`) and set `review_status` to `approved`.
 
@@ -153,10 +154,23 @@ Single-reviewed records are counted separately in every progress report, and the
 
 ## 12. What makes a record "approved"
 
+**Status definitions.** `review_status` is set by hand. The tools derive the other states and never change a status themselves.
+
+| State | Meaning | In the default export? |
+|---|---|---|
+| `pending` (or blank) | Not finished. May already have `label_1` (annotated) but no final decision yet. | No |
+| `approved_single_review` | **Single-reviewed.** One annotator, then an adjudicator's final label. Nobody checked the label independently. | No. Only with `--include-single-reviewed`. |
+| `approved` | **Independently verified.** Two different annotators labelled blind, and an adjudicator decided. | Yes, if it passes every check below |
+| `rejected` | Kept as a record (duplicate copy, unusable, unresolvable), never used. | No |
+| *blocked* (derived) | Marked approved but fails a check below. The progress report lists why. | No |
+| *uncertain* (derived) | `uncertain` = `yes`. Must be resolved or rejected first. | No |
+
+A single annotator can never produce `approved`. Do not enter a second name for work one person did.
+
 A record counts as a training example only if **all** of these are true:
 
 - `review_status` is `approved` (two different annotators) or `approved_single_review`
-- `adjudicated_label` and `adjudicator` are filled in, and `notes` explains any disagreement or overruled label (section 10)
+- `adjudicated_label` and `adjudicator` are filled in, and `notes` holds an `adjudication: <reason>` part for any disagreement or overruled label (section 10)
 - `uncertain` is not `yes`
 - `comment_id` is present and unique, the text is not empty and the language is supported
 - the text is not a duplicate of another record that has not been rejected (section 13)
@@ -235,5 +249,264 @@ Its report says `pipeline_test_only` until the held-out data is large enough. Do
 3. Annotator 1 labels; annotator 2 labels with annotator 1's labels hidden.
 4. Run the progress report. Fix every listed problem.
 5. Adjudicate: final label, adjudicator, clear uncertainty, approve or reject.
-6. Run the progress report again and check the gaps against the 60-per-cell target.
+6. Run the progress report again to see the gaps, then the readiness audit (section 17) to see what actually blocks training.
 7. When enough is approved, export to a new file, then validate it.
+
+## 17. Reviewing the Twitter/X batches
+
+This applies to `data/annotations/twitter_x_196_batch.csv` (196 records, all pending) and to any pilot record you want to use for training. Nobody has independently reviewed either file yet. The labels that came with them are the collector's own **unverified** labels: the batch keeps them in `notes`, and the pilot has them as its `sentiment`. They are never counted as reviewed labels.
+
+1. **Check the 8 duplicate pairs first** ([backend.md](backend.md), "Duplicates across batches"). For each pair, decide which copy to keep. To drop the batch copy, set its `review_status` to `rejected` with a note such as `duplicate of TWX-001 in the pilot`. To drop the pilot copy, leave it out when the combined dataset is built. Never edit either original file.
+2. **Check for personal details.** Every batch record has `anonymized` set to `no`, which blocks approval. Record a decision per record in the privacy worksheet (redacted text as described in section 4, or `not_needed` if the text contains none) and apply it with `privacy_review.py` into a new file (section 21). Never edit the frozen working file (section 20).
+3. **Annotator 1 labels blind.** Use the review worksheet (section 18), which leaves out the `notes` column and every source label, so the unverified source label cannot influence the decision. Label the whole comment with the [labelling guide](dataset_labeling_guide.md), and use `mixed` only when the same comment holds a meaningful positive and a meaningful negative opinion. When unsure, set `uncertain` to `yes` rather than guessing.
+4. **Annotator 2 labels blind too**, only after step 2 (section 22): a different person, on a worksheet with `label_1`, `annotator_1` and `notes` all hidden. Record their name in `annotator_2`. The tools check that the two names differ; they cannot check that annotator 2 did not look, so this depends on you.
+5. **Adjudicate** every record as in section 10. Every disagreement needs a final label and an `adjudication: <reason>` part in `notes`. Uncertain records are resolved or rejected, never approved while still uncertain.
+6. **Approve** only records that meet section 12. If no second annotator exists for a language, use `approved_single_review` (section 11). Never mark a record `approved` as if a second person had reviewed it.
+7. **Run the readiness audit** (read-only, counts and IDs only):
+
+   ```text
+   .venv\Scripts\python.exe scripts\annotation_readiness.py data\annotations\twitter_x_196_batch.csv data\datasets\twitter_x_reviews_pilot.csv
+   ```
+
+   It counts reviewed labels only, lists every disagreement, missing note, duplicate and ineligible record, and says `READY` or `NOT READY` with the exact blockers. Those blockers decide readiness (section 1): collect more where it reports a shortfall, and never invent or artificially balance examples.
+
+**Hindi:** the batch has only 3 Hindi comments (24 with the pilot). That is far too few for any meaningful Hindi evaluation. Hindi results stay unreliable until many more Hindi comments have been collected and reviewed.
+
+## 18. Reviewing alone (single annotator)
+
+When you are the only annotator, every record you approve is `approved_single_review` (section 11), never `approved`. The rules for `approved` (two different people) do not change, and single-reviewed records stay out of the default export.
+
+1. **Create a blind worksheet** (a new file under `data/`, which Git ignores; an existing file is never overwritten):
+
+   ```text
+   .venv\Scripts\python.exe scripts\review_worksheet.py create data\annotations\worksheets\review_01.csv data\annotations\twitter_x_196_batch.csv data\datasets\twitter_x_reviews_pilot.csv
+   ```
+
+   It holds `source_file`, `comment_id`, `language`, `duplicate_warning`, the original `text`, and three blank columns for you: `my_label`, `uncertain`, `review_notes`. Source labels, source references and all other metadata are left out. Rejected records are left out.
+2. **Review each comment without looking up its source label.** Do not open the original files while reviewing.
+3. **Assign one label** in `my_label`: `positive`, `negative`, `neutral` or `mixed`, following the [labelling guide](dataset_labeling_guide.md).
+4. **Fill `uncertain` on every row, and mark doubt instead of guessing.** Confident: `uncertain` = `no` plus exactly one label. In doubt: `uncertain` = `yes`, `my_label` left **empty**, and say why in `review_notes`. A blank `uncertain` means "not reviewed yet"; the transfer (step 11) refuses it, and refuses a label on an uncertain row.
+5. **Explain when needed** in `review_notes`: why a comment is `mixed`, sarcasm, a language question, anything you would want to remember.
+6. **Never edit `text`.** The comparison refuses a worksheet whose text differs from the original.
+7. **Duplicates:** rows with a `duplicate_warning` are the same comment in two places. Label both if you like, but write in `review_notes` which copy to keep. Only one copy may ever be approved; the other must be rejected (or, for the pilot copy, left out of the combined dataset). The readiness audit stays `NOT READY` while any pair is unresolved, so both copies cannot slip into training together.
+8. **Save the worksheet** when every row has `uncertain` = `no` with a label, or `uncertain` = `yes` with no label. That file is your review record; keep it.
+9. **Only now compare with the source labels** (read-only, prints IDs and labels, never text):
+
+   ```text
+   .venv\Scripts\python.exe scripts\review_worksheet.py compare data\annotations\worksheets\review_01.csv data\annotations\twitter_x_196_batch.csv data\datasets\twitter_x_reviews_pilot.csv
+   ```
+
+   It refuses to run until the review is complete, so the source labels cannot be seen early. It reports agreements, disagreements and uncertain rows, and lists each disagreement as `ID: yours X, source Y`.
+10. **Investigate every disagreement.** Re-read the comment and the labelling guide. Neither label wins automatically. If you change your mind, record why in `review_notes`. If it is still unclear, keep it `uncertain`.
+11. **Transfer your labels into a new working file.** First a dry run (validates everything, writes nothing), then the real transfer. `YOUR_ID` is the annotator ID you choose for yourself; it is never guessed.
+
+    ```powershell
+    # Dry run: checks every row, prints counts and the IDs of any problem rows, writes nothing
+    .venv\Scripts\python.exe scripts\review_worksheet.py transfer data\annotations\worksheets\review_01.csv data\annotations\twitter_x_196_batch.csv data\datasets\twitter_x_reviews_pilot.csv --annotator YOUR_ID
+
+    # Real transfer, only after all 260 rows are complete and the dry run passes
+    .venv\Scripts\python.exe scripts\review_worksheet.py transfer data\annotations\worksheets\review_01.csv data\annotations\twitter_x_196_batch.csv data\datasets\twitter_x_reviews_pilot.csv --annotator YOUR_ID --write data\annotations\working\review_01_transferred.csv
+
+    # Progress of the new working file (counts and IDs only)
+    .venv\Scripts\python.exe scripts\annotation_progress.py data\annotations\working\review_01_transferred.csv
+    ```
+
+    The transfer refuses everything (and writes nothing) if any row is unreviewed, has an invalid label or `uncertain` value, has a different language or text from its source, has an edited `duplicate_warning`, refers to an unknown file or to an ID that is missing, rejected or not unique, or if the source record already has review data. It never overwrites an existing file and only writes under `data/`.
+
+    What it writes, per source:
+    - **196 batch** (annotation file): the record copied unchanged, plus `annotator_1` = `YOUR_ID`, `label_1` = your label (blank if uncertain), `uncertain` = `yes`/`no`.
+    - **Pilot** (canonical file, `comment_id,text,language,sentiment` only): the same fields, but the pilot never recorded source category, collection date, source reference, permission, anonymisation or collection method. These stay **blank** (nothing is invented), which blocks approval until you fill them in from the original source. Its source label goes into `notes` as "unverified, not an annotation", as the batch importer does.
+    - `notes` starts with `from <file>`, keeps the existing note, and adds the duplicate warning and your `review_notes`.
+    - `review_status` stays `pending`. `adjudicator`, `adjudicated_label`, `permission_status` and `anonymized` are never set. Nothing is approved, rejected or marked resolved.
+
+    **Duplicates in the working file:** both copies of each of the 8 pairs are in the same file, so `assess()` flags them as duplicate text and blocks approval of **both** until you set one copy's `review_status` to `rejected` by hand.
+
+12. **Approve by hand in a new numbered copy of the newest working file**, never in the original batch file and never in a file that has been frozen. For the current batch, `review_01_transferred.csv` and `review_01_duplicates_resolved.csv` are both frozen: create the copy and follow the order in section 20 (privacy first). For each record you are confident about, after the privacy decision has been applied (section 21) and, for pilot rows, filling in the provenance: `adjudicator` = your ID, `adjudicated_label` = the final label, `review_status` = `approved_single_review`. If the final label differs from `label_1`, add ` | adjudication: <reason>` to the end of `notes`. Keep the existing text: it is the record's provenance. The text the transfer wrote never counts as an explanation, so the record stays blocked until you add your own. Records still uncertain stay `pending` with `uncertain` = `yes`.
+13. **Run the readiness audit** (section 17, step 7). By default it does not count single-reviewed records. Use `--include-single-reviewed` to see whether they would be enough, and if you train with them, say so in the evaluation report.
+
+Agreement with the source labels is **not** independent verification: you collected those labels yourself. Treat it only as a consistency check.
+
+## 19. Checking provenance (every record traces to its source)
+
+Every record in a transferred working file starts its `notes` with `from <source file>`. Keep that text: it links the record to its original. Run this check before approving records and again before any export (read-only, prints IDs, counts and file hashes only):
+
+```text
+.venv\Scripts\python.exe scripts\check_provenance.py data\annotations\working\review_01_duplicates_resolved.csv data\annotations\twitter_x_196_batch.csv data\datasets\twitter_x_reviews_pilot.csv
+```
+
+It confirms that:
+- each working record names a source file that was given;
+- its `comment_id` occurs exactly once in that file;
+- its text and language are identical to the original, byte for byte;
+- no non-rejected source record is missing from the working file.
+
+A difference means one of the files was edited by accident. Do not "fix" it by copying text across. Find out which file changed, and restore that file from your backup. It also prints each file's sha256. For the batch and the working file, compare these with `source_sha256` in `artifacts/experiments/m9_single_review_196/training_config.json`.
+
+**Source labels, in short:**
+- They are the collector's unverified labels, kept only in `notes` (batch) or `sentiment` (pilot).
+- They are left out of the blind worksheet.
+- They can be compared only after your review is complete (section 18, step 9).
+- No tool ever copies them into `label_1`, `label_2` or `adjudicated_label`.
+
+**Privacy review:** `data/annotations/worksheets/privacy_review_196.csv` has a decision column for each of the 196 batch records, and none is filled in yet. Until each record's personal details are handled and `anonymized` is set in the working file (section 17, step 2), no batch record can be approved. Section 21 explains how to apply the decisions.
+
+If redactions have been applied, add `--redaction-log <log>` to the provenance check. A redacted record then still traces, but only if its source text and its new text hash to exactly what the log recorded. Check each later file of section 20 the same way: give the newest file instead of `review_01_duplicates_resolved.csv`, together with the same two source files.
+
+## 20. The frozen working file and the order of the next steps
+
+`data/annotations/working/review_01_duplicates_resolved.csv` is **frozen historical input**. Never edit it, not for adjudication, privacy changes, provenance or anything else. The same applies to `review_01_transferred.csv`, from which it was made. Its exact sha256 is recorded in, and checked by:
+- M9 (`source_sha256` in `artifacts/experiments/m9_single_review_196/training_config.json`);
+- M11, which stops if the file changed;
+- the M12 model check, which rebuilds the M9 dataset from it;
+- the M13-B baseline `data/manifests/dataset_m13b_baseline.json`.
+
+Editing it would break all four and lose the baseline. Every change is made in a **new numbered derivative file** instead. The numbers only need to go up; gaps are fine.
+
+| Step | Who | Input | Output (new file) | Section |
+|---|---|---|---|---|
+| 0 | — | `review_01_duplicates_resolved.csv` (frozen) | — | — |
+| 1 | a person | `worksheets\privacy_review_196.csv` | the same worksheet, decisions filled in | 21 |
+| 2 | `privacy_review.py` | frozen file + filled privacy worksheet | `review_03_privacy.csv` + `review_03_privacy_log.csv` | 21 |
+| 3 | `second_review.py create` | `review_03_privacy.csv` | `worksheets\second_review_01.csv` | 22 |
+| 4 | the second annotator | `second_review_01.csv` | the same worksheet, labels filled in | 22 |
+| 5 | `second_review.py transfer` | `review_03_privacy.csv` + filled second-review worksheet | `review_04_second_review.csv` | 22 |
+| 6 | `second_review.py compare` | `review_04_second_review.csv` | nothing (report only) | 22 |
+| 7 | a person (adjudicator) | copy of `review_04_second_review.csv` | `review_05_adjudicated.csv`, edited by hand | 10, 12 |
+| 8 | `dataset_manifest.py snapshot` | the newest file | a new manifest under `data\manifests\` | 23 |
+
+**Privacy comes before the second annotator.** The second annotator must never receive text whose privacy review is not complete. `second_review.py create` leaves out every record whose `anonymized` is not `yes` or `not_needed`, and prints how many it withheld. `transfer` refuses such records too. Records marked `exclude`, or still pending, therefore never reach the second annotator. The 56 pilot records are not in `privacy_review_196.csv`: they stay withheld until a person records their privacy decision and provenance.
+
+**Hand edits (step 7, and any manual fix) always go into a copy with a new name.** `Copy-Item` would silently replace an existing file, so check first:
+
+```powershell
+$old = "data\annotations\working\review_04_second_review.csv"
+$new = "data\annotations\working\review_05_adjudicated.csv"
+if (Test-Path $new) { "STOP: $new already exists; choose a new number" } else { Copy-Item $old $new }
+```
+
+Then edit only `$new`. Run the provenance check (section 19, with `--redaction-log`) and a new snapshot (section 23) after each step.
+
+## 21. Applying privacy decisions
+
+**Input:** the frozen `review_01_duplicates_resolved.csv` and the privacy worksheet `data\annotations\worksheets\privacy_review_196.csv`. **Output:** a new `review_03_privacy.csv` and its log `review_03_privacy_log.csv`. Neither input is changed.
+
+The privacy worksheet has these columns: `comment_id, language, original_text, privacy_review_decision, redacted_text, review_notes`. A person enters each decision:
+
+| `privacy_review_decision` | Meaning | Effect in the new working file |
+|---|---|---|
+| blank or `pending` | Not decided | Unchanged; stays blocked (`anonymized` stays `no`, or blank) |
+| `not_needed` | No personal details | Text unchanged, `anonymized` = `not_needed` |
+| `redact` | Personal details replaced | Text = your `redacted_text`, exactly as written; `anonymized` = `yes` |
+| `exclude` | Must not be used | Unchanged, stays blocked, note added. Reject it by hand (in a numbered copy) if you wish. |
+
+Nothing is inferred:
+- `permission_status` = `granted` does not mean the text is safe;
+- no text is ever redacted automatically or by an AI model.
+
+Run a dry run first, then add `--write` and `--log`:
+
+```text
+.venv\Scripts\python.exe scripts\privacy_review.py data\annotations\worksheets\privacy_review_196.csv data\annotations\working\review_01_duplicates_resolved.csv
+.venv\Scripts\python.exe scripts\privacy_review.py data\annotations\worksheets\privacy_review_196.csv data\annotations\working\review_01_duplicates_resolved.csv --write data\annotations\working\review_03_privacy.csv --log data\annotations\working\review_03_privacy_log.csv
+```
+
+**Refused completely** if the worksheet does not match the working file: duplicate or unknown IDs, or an edited `original_text` or language.
+
+**Left unchanged and blocked, and listed**, if a decision is contradictory or ambiguous:
+- an unknown value (for example `approved`);
+- `redacted_text` given with a decision other than `redact`;
+- `redact` with an empty or unchanged `redacted_text`;
+- a record whose `anonymized` is already `yes` or `not_needed`. Earlier decisions are never overwritten. A blank `anonymized` counts as undecided, like `no`.
+
+**The log** has one row per applied decision. It records the worksheet's sha256 and the sha256 of each record's original and new text, never the text. The original text stays in the protected source files.
+
+## 22. Second annotator (independent verification)
+
+**Do this only after section 21.** **Input:** `review_03_privacy.csv`. **Output:** a blind worksheet, then a new `review_04_second_review.csv`. The input is never changed.
+
+Only a **different person** can produce `approved`. The tools check that annotator IDs differ, but they cannot check who actually did the work. Never enter a second ID for work you did yourself.
+
+1. **Create a blind worksheet** from the privacy-reviewed file. It contains `source_file`, `comment_id`, `language`, the exact text and blank `my_label`, `uncertain` and `review_notes` columns. It leaves out `label_1`, `annotator_1`, `notes` (which hold the source labels) and every status. It also leaves out rejected records, records that already have a second review, and records whose privacy review is not complete.
+
+   ```text
+   .venv\Scripts\python.exe scripts\second_review.py create data\annotations\worksheets\second_review_01.csv data\annotations\working\review_03_privacy.csv
+   ```
+
+2. **The second annotator fills it in** with the labelling guide only. They must not see the working file, the first worksheet or the source files.
+3. **Transfer it** into a new file. Run a dry run first (without `--write`), then add `--write`. The transfer refuses everything if any of these is true:
+   - a row is incomplete or has an invalid value;
+   - an ID is not found exactly once;
+   - text, language or `source_file` was edited;
+   - a record already has a second review, or its privacy review is not complete;
+   - `SECOND_ID` equals any row's `annotator_1` (case-insensitive).
+
+   It sets `annotator_2` and `label_2`, sets `uncertain` to `yes` if the second annotator was unsure (it never clears it), and appends `second review from <worksheet>` to `notes`. Status and adjudication fields are never touched.
+
+   ```text
+   .venv\Scripts\python.exe scripts\second_review.py transfer data\annotations\worksheets\second_review_01.csv data\annotations\working\review_03_privacy.csv --annotator SECOND_ID --write data\annotations\working\review_04_second_review.csv
+   ```
+
+4. **Compare** (read-only, IDs and labels only). This prints agreement, Cohen's kappa, a label_1 × label_2 table and every disagreement. No disagreement is resolved automatically.
+
+   ```text
+   .venv\Scripts\python.exe scripts\second_review.py compare data\annotations\working\review_04_second_review.csv
+   ```
+
+5. **Adjudicate** each disagreement as in section 10, in a numbered copy (section 20, step 7), never in `review_04_second_review.csv` itself.
+
+## 23. Dataset versions, frozen evaluation set and collection gaps
+
+**Status and collection gaps** (read-only, counts only). This prints each review stage as a separate count, from total records to evaluation-eligible. It also prints language × label counts and what is still to collect. Give it the newest working file.
+
+```text
+.venv\Scripts\python.exe scripts\dataset_manifest.py status data\annotations\working\review_01_duplicates_resolved.csv
+```
+
+**Dataset version.** `snapshot` writes a new JSON manifest under `data/`, which is never overwritten. It records:
+- every file's sha256;
+- the stage counts and distributions;
+- status, privacy and duplicate counts;
+- the provenance check result;
+- one entry per record: ID, text sha256, status and source file.
+
+With `--previous` it also records the history and lists every added, removed or changed record. `verify` re-hashes the files and compares the records with the snapshot. Run both from the project folder, because the paths are stored relative to it. The baseline is `data/manifests/dataset_m13b_baseline.json`. For a file made after the privacy step, add `--redaction-log data\annotations\working\review_03_privacy_log.csv`.
+
+```text
+.venv\Scripts\python.exe scripts\dataset_manifest.py snapshot WORKING --sources data\annotations\twitter_x_196_batch.csv data\datasets\twitter_x_reviews_pilot.csv --out data\manifests\NEW_NAME.json --previous data\manifests\dataset_m13b_baseline.json
+.venv\Scripts\python.exe scripts\dataset_manifest.py verify data\manifests\NEW_NAME.json
+```
+
+**Frozen evaluation set.** Eligible records are the ones `export_canonical()` exports: `approved` by two independent annotators and passing every check.
+- `approved_single_review` records are excluded unless you pass `--include-single-reviewed`. The set is then marked **NON-CANONICAL** in its manifest and in every evaluation report.
+- `freeze` uses the readiness audit's blockers. If any remain, it prints them and writes nothing.
+- Otherwise it takes the seeded test part of the standard split. It writes `eval_set.csv` and `manifest.json`: the selection rule, seed, source hash, the set's sha256 and per-member hashes of the text and of the normalised text.
+- Both files are written and checked in a staging folder next to `--out`, which becomes `--out` in one step only when both are valid. If anything fails, `--out` does not exist and the staging folder (`.NAME.incomplete-…`) is kept for inspection. It is not a frozen set: remove it by hand, then run `freeze` again.
+
+```text
+.venv\Scripts\python.exe scripts\eval_set.py freeze WORKING --out data\evaluation\eval_v1
+.venv\Scripts\python.exe scripts\eval_set.py verify data\evaluation\eval_v1\manifest.json --working WORKING --train TRAINING.csv
+.venv\Scripts\python.exe scripts\eval_set.py evaluate data\evaluation\eval_v1\manifest.json predictions.csv
+```
+
+`verify` fails if any of these is true:
+- the file changed;
+- a member was added, removed or edited;
+- a member is no longer eligible in the current working file;
+- a training record shares an ID or normalised text with an evaluation record (**leakage**).
+
+`evaluate` refuses a set that fails verification. Its predictions file has the columns `comment_id,predicted` and must cover every record exactly once. It reports:
+- accuracy, macro and weighted F1;
+- per-class precision, recall and F1;
+- the confusion matrix and per-language metrics;
+- per-language × per-class sample counts;
+- warnings for every label or language below the minimum sample size.
+
+**Three different things, kept apart:**
+
+| | What it is | Decided by |
+|---|---|---|
+| **Collection planning guide** | 60 per language × label cell (`TARGET_PER_CELL`): 240 per language and per label. A planning figure for what to collect next, **not a required dataset size** (section 1). | `dataset_manifest.py status` reports the distance to it |
+| **Evaluation adequacy** | About 200 eligible per label and 200 per language, so that 30 of each fall in a 15% test split (`MIN_EVAL_PER_LABEL` / `MIN_EVAL_PER_LANGUAGE`). The guide meets both without demanding 200 in every cell. | the readiness audit (`annotation_readiness.py`, and `eval_set.py freeze`, which uses it) |
+| **Canonical eligibility** | Which individual records may be used: `approved` by two independent annotators and passing every check. | `assess()` / `export_canonical()` |
+
+Only the readiness audit decides whether the data is ready. Reaching the guide does not make it ready, and missing the guide does not block a dataset the audit accepts. Natural data will not be balanced: collect more of the scarce cells instead of discarding common ones, and never invent or artificially balance examples.

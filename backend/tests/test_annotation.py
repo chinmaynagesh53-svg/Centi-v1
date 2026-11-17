@@ -85,7 +85,7 @@ class ReviewStateTests(unittest.TestCase):
 
     def test_disagreement_resolved_by_adjudication(self):
         df = frame(record(1, label_1="positive", label_2="mixed", adjudicated_label="mixed",
-                          notes="praise and complaint both present"))
+                          notes="adjudication: praise and complaint both present"))
         state, issues = assess(df, today=TODAY)
         self.assertEqual(issues, [])
         self.assertTrue(state.loc[0, "approved"] and state.loc[0, "disagreement"])
@@ -135,8 +135,8 @@ class ReviewStateTests(unittest.TestCase):
     def test_invalid_labels_and_languages(self):
         p = problems(frame(record(1, label_1="Positive"), record(2, language="fr"),
                            record(3, adjudicated_label="happy"), record(4, review_status="done")))
-        for expected in ("syn-0001: invalid label_1", "syn-0002: missing or unsupported language",
-                         "syn-0003: invalid adjudicated_label", "syn-0004: invalid review_status"):
+        for expected in ("syn-0001: invalid label_1 (use one of: positive, negative, neutral, mixed)", "syn-0002: missing or unsupported language",
+                         "syn-0003: invalid adjudicated_label (use one of: positive, negative, neutral, mixed)", "syn-0004: invalid review_status (use one of: pending, approved, approved_single_review, rejected)"):
             self.assertIn(expected, p)
 
     def test_missing_and_duplicate_ids(self):
@@ -167,7 +167,7 @@ class ReviewStateTests(unittest.TestCase):
         for expected in ("syn-0001: missing source_category", "syn-0001: missing collection_method",
                          "syn-0001: missing or invalid collection_date (use YYYY-MM-DD)",
                          "syn-0002: collection_date is in the future", "syn-0004: approved but anonymized is 'no'",
-                         "syn-0005: invalid permission_status"):
+                         "syn-0005: invalid permission_status (use one of: granted, licensed, pending, unknown, denied)"):
             self.assertIn(expected, p)
         self.assertTrue(any(x.startswith("syn-0003: approved but permission_status") for x in p))
         self.assertEqual(progress(df, today=TODAY)["totals"]["approved"], 0)
@@ -182,40 +182,91 @@ class ReviewStateTests(unittest.TestCase):
 
 
 class AdjudicationNoteTests(unittest.TestCase):
+    OVERRIDE = "adjudicated_label overrides both annotators' agreed label; explain why in notes"
+    DISAGREE = "disagreement resolved without an explanation in notes"
+    SOLE = "adjudicated_label differs from the only annotator's label; explain why in notes"
+    SINGLE = dict(label_2="", annotator_2="", review_status="approved_single_review")
+    # Notes a tool writes during import or transfer; none of them is an adjudicator's explanation.
+    GENERATED = [
+        "from twitter_x_196_batch.csv",
+        "source #3; source-provided sentiment (unverified, not an annotation): negative",
+        "canonical source: no provenance, permission or anonymisation recorded, fill these in before "
+        "approval; source-provided sentiment (unverified, not an annotation): mixed",
+        "UNRESOLVED DUPLICATE of pilot.csv:P-1",
+        "reviewer note: sarcasm?",
+        "from pilot.csv | source-provided sentiment (unverified, not an annotation): positive"
+        " | UNRESOLVED DUPLICATE of b.csv:syn-0001 | reviewer note: praise is ironic",
+    ]
+
     def approved(self, **kw):
         state, issues = assess(frame(record(1, **kw)), today=TODAY)
         return bool(state.loc[0, "approved"]), [i["problem"] for i in issues]
 
+    def assert_blocked(self, message, **kw):
+        ok, p = self.approved(**kw)
+        self.assertFalse(ok)
+        self.assertTrue(any(x.startswith(message) and "'adjudication: <reason>'" in x for x in p), p)
+
     def test_agreement_confirmed_needs_no_note(self):
         self.assertEqual(self.approved(), (True, []))
+        # Generated notes do not get in the way of an ordinary approval either.
+        self.assertEqual(self.approved(notes=self.GENERATED[-1]), (True, []))
+        self.assertEqual(self.approved(notes=self.GENERATED[-1], **self.SINGLE), (True, []))
 
     def test_override_of_agreement_needs_note(self):
-        ok, p = self.approved(adjudicated_label="negative")
-        self.assertFalse(ok)
-        self.assertIn("adjudicated_label overrides both annotators' agreed label; explain why in notes", p)
+        self.assert_blocked(self.OVERRIDE, adjudicated_label="negative")
         # A justified override is kept as entered, not changed back.
-        df = frame(record(1, adjudicated_label="negative", notes="sarcasm: praise is ironic"))
+        df = frame(record(1, adjudicated_label="negative", notes="adjudication: sarcasm, praise is ironic"))
         self.assertEqual(assess(df, today=TODAY)[1], [])
         self.assertEqual(list(export_canonical(df, today=TODAY)["sentiment"]), ["negative"])
 
     def test_disagreement_resolution_needs_note(self):
-        ok, p = self.approved(label_2="negative", adjudicated_label="negative")
-        self.assertFalse(ok)
-        self.assertIn("disagreement resolved without an explanation in notes", p)
-        self.assertEqual(self.approved(label_2="negative", adjudicated_label="mixed", notes="both present"),
-                         (True, []))
+        self.assert_blocked(self.DISAGREE, label_2="negative", adjudicated_label="negative")
+        self.assertEqual(self.approved(label_2="negative", adjudicated_label="mixed",
+                                       notes="adjudication: both present"), (True, []))
 
     def test_single_review_discrepancy_needs_note(self):
-        single = dict(label_2="", annotator_2="", review_status="approved_single_review")
-        self.assertEqual(self.approved(**single), (True, []))
-        ok, p = self.approved(adjudicated_label="neutral", **single)
-        self.assertFalse(ok)
-        self.assertIn("adjudicated_label differs from the only annotator's label; explain why in notes", p)
-        state, issues = assess(frame(record(1, adjudicated_label="neutral", notes="question only", **single)),
-                               today=TODAY)
+        self.assertEqual(self.approved(**self.SINGLE), (True, []))
+        self.assert_blocked(self.SOLE, adjudicated_label="neutral", **self.SINGLE)
+        df = frame(record(1, adjudicated_label="neutral", notes="adjudication: question only", **self.SINGLE))
+        state, issues = assess(df, today=TODAY)
         self.assertEqual(issues, [])
         self.assertTrue(state.loc[0, "single"])
         self.assertFalse(state.loc[0, "double_reviewed"] or state.loc[0, "disagreement"])
+        # Single-reviewed records stay out of the default export.
+        self.assertEqual(len(export_canonical(df, today=TODAY)), 0)
+        self.assertEqual(len(export_canonical(df, include_single_review=True, today=TODAY)), 1)
+
+    def test_generated_notes_never_count_as_an_explanation(self):
+        cases = [(self.OVERRIDE, {"adjudicated_label": "negative"}),
+                 (self.DISAGREE, {"label_2": "negative", "adjudicated_label": "negative"}),
+                 (self.SOLE, {"adjudicated_label": "neutral", **self.SINGLE})]
+        for message, kw in cases:
+            for notes in self.GENERATED:
+                with self.subTest(message=message, notes=notes):
+                    self.assert_blocked(message, notes=notes, **kw)
+
+    def test_blank_or_unmarked_explanations_fail(self):
+        for notes in ["", "   ", "adjudication:", "adjudication:    ", "adjudication: | from x.csv",
+                      "sarcasm: praise is ironic", "reviewer note: adjudication: x",
+                      "from x.csv adjudication: x"]:
+            with self.subTest(notes=notes):
+                self.assert_blocked(self.SOLE, adjudicated_label="neutral", notes=notes, **self.SINGLE)
+
+    def test_explanation_added_to_generated_notes_passes(self):
+        notes = self.GENERATED[-1] + " | adjudication: the praise is sarcastic"
+        self.assertEqual(self.approved(adjudicated_label="negative", notes=notes, **self.SINGLE), (True, []))
+        self.assertEqual(self.approved(adjudicated_label="negative", notes="Adjudication: ironic"), (True, []))
+
+    def test_explanation_never_unblocks_uncertain_or_duplicates(self):
+        ok, p = self.approved(uncertain="yes", adjudicated_label="negative", notes="adjudication: ironic")
+        self.assertFalse(ok)
+        self.assertIn("flagged uncertain; resolve before approval", p)
+        dup = dict(adjudicated_label="negative", notes="adjudication: ironic", **self.SINGLE)
+        state, _ = assess(frame(record(1, **dup), record(2, text="Synthetic comment number 1.", **dup)),
+                          today=TODAY)
+        self.assertFalse(state["approved"].any())
+
 
 
 class ProgressCountTests(unittest.TestCase):
@@ -236,7 +287,7 @@ class ProgressCountTests(unittest.TestCase):
         self.assertEqual(t["records_with_problems"], 5)
         self.assertEqual(sum(sum(row.values()) for row in r["approved_by_language_and_label"].values()), 1)
         p = {f"{i['record']}: {i['problem']}" for i in r["issues"]}
-        for expected in ("syn-0002: invalid review_status", "syn-0003: invalid review_status",
+        for expected in ("syn-0002: invalid review_status (use one of: pending, approved, approved_single_review, rejected)", "syn-0003: invalid review_status (use one of: pending, approved, approved_single_review, rejected)",
                          "syn-0004: missing or unsupported language", "syn-0005: missing or unsupported language"):
             self.assertIn(expected, p)
 

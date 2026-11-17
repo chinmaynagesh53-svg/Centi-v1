@@ -32,6 +32,17 @@ PENDING, APPROVED, APPROVED_SINGLE, REJECTED = "pending", "approved", "approved_
 STATUS_VALUES = ["", PENDING, APPROVED, APPROVED_SINGLE, REJECTED]  # blank means pending
 
 
+# An adjudicator's explanation is a notes part (parts are separated by "|") that starts with this
+# marker. Anything else in notes (source info, duplicate warnings, reviewer or importer notes) never
+# counts as an explanation, so text added automatically cannot unblock an overruled label.
+EXPLANATION_MARKER = "adjudication:"
+
+
+def has_explanation(notes: pd.Series) -> pd.Series:
+    """True where notes hold an "adjudication: <reason>" part with a non-blank reason."""
+    return notes.str.contains(r"(?:^|\|)\s*adjudication:\s*[^\s|]", case=False, regex=True)
+
+
 class AnnotationFileError(ValueError):
     """The working file cannot be assessed at all (e.g. missing columns)."""
 
@@ -71,12 +82,14 @@ def assess(df: pd.DataFrame, today: date | None = None) -> tuple[pd.DataFrame, l
     flag(active & (norm != "") & norm[active].duplicated(keep=False).reindex(df.index, fill_value=False),
          "duplicate text (same after case, spacing and Unicode normalisation)")
 
-    # Allowed values.
+    # Allowed values. Messages name the accepted values so a reviewer can fix the cell directly.
+    one_of = lambda allowed: "use one of: " + ", ".join(a for a in allowed if a)  # noqa: E731
     for col in ("label_1", "label_2", "adjudicated_label"):
-        flag(active & (v[col] != "") & ~v[col].isin(SENTIMENT_LABELS), f"invalid {col}")
+        flag(active & (v[col] != "") & ~v[col].isin(SENTIMENT_LABELS), f"invalid {col} ({one_of(SENTIMENT_LABELS)})")
     for col, allowed in (("uncertain", UNCERTAIN_VALUES), ("review_status", STATUS_VALUES),
                          ("permission_status", PERMISSION_VALUES), ("anonymized", ANONYMIZED_VALUES)):
-        flag(~v[col].isin(allowed), f"invalid {col}")
+        flag((v[col] == "") & ~v[col].isin(allowed), f"missing {col} ({one_of(allowed)})")
+        flag((v[col] != "") & ~v[col].isin(allowed), f"invalid {col} ({one_of(allowed)})")
 
     # Provenance: required for every record that may be used.
     for col in ("source_category", "collection_method"):
@@ -98,14 +111,17 @@ def assess(df: pd.DataFrame, today: date | None = None) -> tuple[pd.DataFrame, l
     flag(active & uncertain, "flagged uncertain; resolve before approval")
 
     # Adjudication must be explained whenever the final label is not simply the annotators' label.
-    no_note = v["notes"] == ""
+    no_note = ~has_explanation(df["notes"])
     final = label_ok["adjudicated_label"]
-    flag(active & disagreement & final & no_note, "disagreement resolved without an explanation in notes")
+    flag(active & disagreement & final & no_note,
+         f"disagreement resolved without an explanation in notes ('{EXPLANATION_MARKER} <reason>')")
     flag(active & double & ~disagreement & final & (v["adjudicated_label"] != v["label_1"]) & no_note,
-         "adjudicated_label overrides both annotators' agreed label; explain why in notes")
+         "adjudicated_label overrides both annotators' agreed label; explain why in notes "
+         f"('{EXPLANATION_MARKER} <reason>')")
     sole = label_ok["label_1"] & (v["label_2"] == "")
     flag(active & sole & final & (v["adjudicated_label"] != v["label_1"]) & no_note,
-         "adjudicated_label differs from the only annotator's label; explain why in notes")
+         "adjudicated_label differs from the only annotator's label; explain why in notes "
+         f"('{EXPLANATION_MARKER} <reason>')")
 
     # Approval requirements.
     wants = status.isin([APPROVED, APPROVED_SINGLE])
@@ -181,6 +197,33 @@ def progress(df: pd.DataFrame, target: int = TARGET_PER_CELL, today: date | None
     return {"target_per_cell": target, "totals": totals, "by_language": by_language,
             "approved_by_language_and_label": matrix, "remaining_to_target": remaining,
             "gaps": gaps, "issues": issues}
+
+
+def pipeline_counts(df: pd.DataFrame, today: date | None = None) -> dict[str, int]:
+    """How far records have got, from collected to eligible. Each stage is a separate count, never merged.
+
+    Evaluation-eligible and canonical-training-eligible are the same pool (independently verified,
+    approved, passing every check); a frozen evaluation set is carved out of it.
+    """
+    state, _ = assess(df, today)
+    active = state["status"] != REJECTED
+    labels = {c: df[c].str.strip().isin(SENTIMENT_LABELS) for c in ("label_1", "label_2")}
+    labelled = active & (labels["label_1"] | labels["label_2"])
+    verified = state["approved"] & ~state["single"]
+    return {
+        "total_records": len(df),
+        "rejected": int((~active).sum()),
+        "active": int(active.sum()),
+        "labelled": int(labelled.sum()),
+        "labelled_by_one_annotator_only": int((labelled & ~state["double_reviewed"]).sum()),
+        "labelled_by_two_independent_annotators": int((active & state["double_reviewed"]).sum()),
+        "uncertain": int((active & state["uncertain"]).sum()),
+        "privacy_cleared": int((active & df["anonymized"].str.strip().isin(["yes", "not_needed"])).sum()),
+        "approved_single_review_valid": int(state["single"].sum()),
+        "independently_verified": int(verified.sum()),
+        "canonical_training_eligible": int(verified.sum()),
+        "evaluation_eligible": int(verified.sum()),
+    }
 
 
 def export_canonical(df: pd.DataFrame, include_single_review: bool = False,

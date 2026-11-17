@@ -145,12 +145,134 @@ These numbers (400 rows, 30 per label, 30 per language) are **rules of thumb cho
 
 About **200 or more genuine labelled comments per label** (so 15% gives at least 30 in test), and enough per language that each language has at least 30 test comments. Exactly 50 per label per language (800 rows) sits right on the limit: rounding usually leaves one language with 28 or 29 test comments. Aim for roughly **60 or more per label in each of the four languages, about 1,000 rows**, including genuine `mixed` comments in every language. Comments must be real, varied and labelled with [dataset_labeling_guide.md](dataset_labeling_guide.md), not generated from templates. Template-made data scores unrealistically high because test sentences nearly copy training sentences. The collection and review process is in [annotation_workflow.md](annotation_workflow.md).
 
+## Importing the Twitter/X pilot reviews
+
+`scripts/import_twitter_reviews.py` converts the Twitter/X review spreadsheet export (columns `#`, `Language`, `Review (original text)`, `Product / service`, `Sentiment`, `Posted by`, `Link`) into the canonical `comment_id,text,language,sentiment` CSV.
+
+```powershell
+.\.venv\Scripts\python.exe scripts\import_twitter_reviews.py "SOURCE.csv" data\datasets\twitter_x_reviews_pilot.csv
+```
+
+- **Arguments**: the source CSV (only read, never changed) and a new output file under `data/` (not `data/samples/`). The output folder is created if needed.
+- **Mapping**: `#` 1, 2, … becomes `TWX-001`, `TWX-002`, …. Review text is copied exactly. Language `English`/`Spanish`/`Hindi`/`Russian` becomes `en`/`es`/`hi`/`ru`; sentiment `Positive`/`Negative`/`Neutral`/`Mixed` becomes lowercase. Case and surrounding spaces are ignored. `Product / service`, `Posted by` and `Link` are left out, so handles and links stay only in the source.
+- **Validation**: the whole file is refused, and nothing written, if a column is missing, a row has the wrong number of fields, `#` is not a positive whole number or repeats, a language or sentiment is missing or unsupported, a review is empty, or `validate_dataset.py` finds an error (such as duplicate text). Labels are never guessed. Coverage gaps (for example no `neutral` or no `ru`) are printed as warnings.
+- **Overwrite protection**: an existing output file is never replaced. The file is written to a temporary name, read back and validated, then linked into place in one step.
+- **Output**: counts, language and sentiment distributions and warnings only, never review text. Exit codes: 0 imported, 1 refused, 2 source unreadable.
+
+The current import is **64 rows (en 22, es 21, hi 21; negative 51, positive 11, mixed 2; no neutral, no Russian)**. It is a pilot for checking data flow and labels. It is far too small and unbalanced for meaningful model training or evaluation.
+
+## Importing the Twitter/X 196-comment batch (pending review)
+
+`scripts/import_twitter_batch.py` converts the second Twitter/X export (columns `#`, `Language`, `Sentiment`, `Comment (original text)`, `Posted by`, `Date`, `Link`) into a **new annotation working file** with the template's columns and order ([annotation_workflow.md](annotation_workflow.md), section 3). It does not touch the pilot or `annotations.csv`.
+
+```powershell
+.\.venv\Scripts\python.exe scripts\import_twitter_batch.py "SOURCE.csv" data\annotations\twitter_x_196_batch.csv
+```
+
+- **Mapping**: `#` 1, 2, … becomes `TWX196-001`, … (cannot collide with the pilot's `TWX-001`…`TWX-064`). Text is copied exactly. Language `English`/`Hindi`/`Spanish`/`Russian` becomes `en`/`hi`/`es`/`ru`, ignoring case and surrounding spaces. `Date` (strict `YYYY-MM-DD`, not in the future) becomes `collection_date`. A post link becomes `source_reference` as `https://x.com/i/status/<id>`, which opens the same post without the username, because the workflow forbids profile links. A missing or non-post link leaves it blank. `Posted by` is dropped.
+- **Fixed provenance**: `source_category` `Twitter/X`, `collection_method` `user-provided CSV import`, `permission_status` `granted`. `anonymized` is `no`, because nobody has checked the text for personal details yet (many comments contain @mentions).
+- **Pending review**: every record has `review_status` `pending`, and the annotator, label and adjudication columns are empty. The source's `Sentiment` (any of the four labels) is kept only in `notes`, for example `source #12; source-provided sentiment (unverified, not an annotation): negative`. It is not an annotation. Records can only reach training through the normal two-annotator review and adjudication.
+- **Validation**: the whole file is refused, and nothing written, if a column is missing, a row has the wrong number of fields, `#` is invalid or repeats, a language, sentiment, text or date is missing or invalid, or the annotation workflow's own checks find a problem (such as duplicate text after case, spacing and Unicode normalisation).
+- **Safeguards**: the output must not already exist and must be under `data/` (not `data/samples/`). The file is published with the same atomic write, read-back and validation as `export_annotations.py`; on any failure no output or temporary file is left. Console output is counts only, with no text, usernames or links. Exit codes: 0 imported, 1 refused, 2 source unreadable.
+
+The current import is **196 records (en 81, es 68, ru 44, hi 3; source labels negative 70, neutral 61, positive 43, mixed 22)**, all pending. Eight of them match pilot comments after case and spacing are ignored (one exactly). See the next section.
+
+## Duplicates across batches (pilot vs 196 batch)
+
+`scripts/audit_cross_batch_duplicates.py` finds the same comment in two or more files before they are combined. It only reads the files. Both originals stay unchanged, and nothing is rejected, approved or deleted automatically.
+
+```powershell
+.\.venv\Scripts\python.exe scripts\audit_cross_batch_duplicates.py data\datasets\twitter_x_reviews_pilot.csv data\annotations\twitter_x_196_batch.csv
+```
+
+- **Inputs**: each file must be a canonical dataset (`comment_id,text,language,sentiment`) or an annotation working file (the template's columns), with exactly those columns. A missing, unreadable or malformed file, unexpected columns, or no records gives exit code 2.
+- **Normalisation**: the same key as the validator's duplicate check: Unicode NFC, all whitespace collapsed to single spaces (including leading, trailing and line breaks), then case folded. Nothing fuzzier: punctuation, emoji and paraphrases still count as different. The stored text is never changed.
+- **Exact vs normalised**: `exact` means the two texts are identical character for character. `normalised` means they differ only in case, spacing or Unicode form. Both are the same comment for training purposes and both block.
+- **Conflicts**: each pair is marked `language same/different` and `label same/different/unavailable`. The label is the canonical `sentiment`, or an annotation file's `adjudicated_label`. It is `unavailable` until the batch record has been reviewed. The batch's unverified source sentiment in `notes` is not used.
+- **Output and exit codes**: counts and comment ID pairs only, never text, usernames or links. 0 = no unresolved candidates, 1 = unresolved candidates or a comment ID present in both files (do not combine yet).
+
+**Current result (2026-11-16)**: 8 candidates, 1 exact and 7 normalised, all unresolved: `TWX-001`↔`TWX196-033`, `TWX-004`↔`TWX196-035`, `TWX-032`↔`TWX196-094`, `TWX-033`↔`TWX196-110`, `TWX-034`↔`TWX196-113`, `TWX-035`↔`TWX196-122`, `TWX-038`↔`TWX196-086` (exact), `TWX-063`↔`TWX196-152`. The pairs have no language conflicts and no shared IDs. Labels can't be compared until the batch is reviewed. A separate check found the batch's unverified source labels agree with the pilot for all 8.
+
+**How to resolve a candidate**: a reviewer decides which copy to keep. Then, in the annotation working file, that reviewer sets the other copy's `review_status` to `rejected` and records why in `notes`, for example `duplicate of TWX-001 in the pilot`. Rejected records are never exported, and the audit then reports the pair as `resolved`. The pilot is a canonical file with no review status, so to drop a pilot copy instead, leave it out when the combined set is built. Never edit the original files.
+
+**How training and evaluation are protected**: a pair can only cause leakage once both copies sit in one file, and every place that uses a single dataset already refuses that:
+- `validate_dataset.py` fails on duplicate text, using the same normalisation.
+- `split_dataset` and `evaluate_baseline.py` refuse data that fails validation.
+- `TfidfBaseline.train`, which `train_baseline.py` uses, refuses it too.
+- `export_annotations.py` validates what it writes.
+- In a combined annotation working file, `assess` flags both copies, which blocks their approval.
+
+No step builds a combined dataset yet. Whatever builds one in future (a script, notebook or manual merge) must:
+1. Run this audit, or call `cross_batch_problems()` from the script, on every source file first.
+2. Stop unless the audit returns 0, or the function returns an empty list.
+3. Run `validate_dataset.py` on the combined file before any training or evaluation.
+
+## Annotation quality and training readiness
+
+`scripts/annotation_readiness.py` reports, for each file, the review state and whether the files together can support a meaningful experiment. It only reads the files and never labels, approves or rejects anything.
+
+```powershell
+.\.venv\Scripts\python.exe scripts\annotation_readiness.py data\annotations\twitter_x_196_batch.csv data\datasets\twitter_x_reviews_pilot.csv
+```
+
+- **Per file**: records, languages, status counts (pending, annotated, approved, single-reviewed, blocked, rejected, uncertain), **reviewed** label counts, annotator disagreements, records needing adjudication, missing explanations in `notes`, every problem type with its IDs, and records eligible or ineligible for canonical export. It reuses `assess()`/`progress()`, so the rules are exactly those of the annotation workflow.
+- **Reviewed vs unverified labels**: a label counts as reviewed only on an approved, valid record in an annotation working file. A canonical file such as the pilot has no review metadata, so its `sentiment` is listed separately as *unverified*, and none of its records are eligible. Source labels in `notes` are never read.
+- **Across files**: the duplicate candidates from `audit_cross_batch_duplicates.py`.
+- **Training readiness**: judged on exactly the records `export_annotations.py` would export (add `--include-single-reviewed` to count single-reviewed records, as the export flag does). It applies the existing safeguards unchanged: no unresolved cross-file duplicates, at least `MIN_TRAINING_ROWS` (400) records, the combined records pass the validator, `split_dataset` succeeds, and `assess_adequacy` passes. It also lists every label or language with fewer than about 200 eligible records, the number needed for 30 of them to fall in the 15% test part, and every language × label combination with no eligible record.
+- **Output and exit codes**: counts, IDs and problem descriptions only. 0 = ready, 1 = not ready (blockers listed), 2 = unreadable file or unexpected columns.
+
+**Current result (2026-11-16): NOT READY.**
+- 196 batch: all 196 pending; 0 annotated, 0 approved, 0 rejected, 0 uncertain. Reviewed labels: none.
+- Pilot: 64 records with unverified labels only (negative 51, positive 11, mixed 2, neutral 0); 0 eligible.
+- Eligible for training: 0, so no stratified split is possible and all 16 language × label combinations are empty.
+- Language coverage, both files together (the 8 duplicate pairs counted twice): en 103, es 89, ru 44, hi 24. Every language is below about 200, so **no language can support a meaningful per-language evaluation even if every collected record were approved**. Hindi is the weakest: 3 records in the batch, 24 in total, which is far too few for any meaningful Hindi evaluation. The pilot has no Russian and no neutral records.
+- Blockers, in the order to tackle them:
+  1. Resolve the 8 duplicate pairs (previous section).
+  2. Check the batch for personal details: `anonymized` is `no` on every record, and the workflow blocks approval until that is checked and changed.
+  3. Two independent annotators review and adjudicate the records ([annotation_workflow.md](annotation_workflow.md), section 17).
+  4. To use pilot records for training, they need the same review in an annotation working file; their current labels do not count.
+  5. Collect more reviewed records, especially Hindi, Russian, neutral and mixed, until the readiness audit stops listing them. No fixed total and no artificial balancing are required; the audit only reports what is short.
+
+The evaluation pipeline needs no correction for this: it already refuses small, invalid or duplicate-containing data and marks under-sized held-out data as `pipeline_test_only`.
+
+## Single-annotator review worksheet
+
+`scripts/review_worksheet.py` supports review by one person (see [annotation_workflow.md](annotation_workflow.md), section 18).
+
+- `create WORKSHEET FILE...`: builds a new worksheet under `data/` (Git-ignored), refusing to overwrite. Reuses `publish_csv`/`location_problem` from the export. It holds the ID, language, original text (copied exactly), a duplicate warning on every copy of an unresolved duplicate (within or across files), and blank `my_label`, `uncertain`, `review_notes` columns. Source labels (`sentiment`, or the importer's note in `notes`) and other metadata are left out. Rejected records are left out.
+- `compare WORKSHEET FILE...`: read-only. Refuses (exit 1) until every row has a valid `my_label` or `uncertain=yes`, and if any worksheet text differs from the original. Then prints agreement counts and each disagreement as `ID: yours X, source Y`. Never prints text.
+
+- `transfer WORKSHEET FILE... --annotator ID [--write OUTPUT]`: a dry run unless `--write` is given. Refuses the whole transfer (exit 1, nothing written) on any unreviewed or invalid row (`uncertain` must be exactly `yes` or `no`; `no` needs one of the four labels, `yes` needs an empty label), unknown `source_file`, missing/ambiguous/rejected ID, language or text mismatch, edited `duplicate_warning`, a source record that already has review data, or notes that would already contain `adjudication:`. Only the adjudicator writes that marker, in the working file. `assess()` accepts an overruled or disputed final label only when `notes` has an `adjudication: <reason>` part, so the text a transfer writes can never count as the explanation. Values are checked as written, never stripped or corrected. With `--write` it creates a new file in the annotation template's columns through `publish_csv` (new file under `data/` only, atomic, read back and compared, temp file removed). Each record is copied from its source with only `annotator_1`, `label_1`, `uncertain` and `notes` (origin file, duplicate warning, review note) filled in. Canonical sources (the pilot) have no provenance, so those columns stay blank, which blocks approval. It calls `assess()` on the result and refuses if anything would count as approved.
+
+No command approves, rejects, adjudicates or resolves duplicates. Approval stays manual as `approved_single_review`, with every rule in `assess()` unchanged and those records still excluded from the default export. In the transferred file both copies of a duplicate pair are flagged by `assess()` until one is rejected by hand.
+
+## Research experiments (M9–M12)
+
+Both models have been trained and compared on real data, as **research only**. The historical results are under `artifacts/experiments/` (Git-ignored, never overwritten). [experiments.md](experiments.md) explains how to reproduce them.
+
+- **M9** (`scripts/run_experiment_m9.py`): TF-IDF + Logistic Regression and XLM-RoBERTa (`FacebookAI/xlm-roberta-base`), trained on the 196 batch records with the project owner's single-annotator `label_1`. Both used the same seeded 70/15/15 split, so the test set has 30 records. None of these records is approved, adjudicated or privacy-reviewed.
+- **M10** (`scripts/run_error_analysis_m10.py`): paired error analysis (McNemar) of the M9 models, plus three repeated-seed runs.
+- **M11** (`scripts/run_tfidf_investigation_m11.py`): TF-IDF diagnostics and a few settings compared on the validation part.
+- **M12** (`scripts/check_model_artifacts.py`): read-only check that every saved model reloads and reproduces its saved predictions.
+
+**No production model has been selected.** The data is single-annotator, the test sets are 30 records, and Hindi has no test records, so these results cannot support model selection.
+
+## Evaluation, privacy and dataset-integrity tools (M13)
+
+The procedures, with commands, are in [annotation_workflow.md](annotation_workflow.md), sections 19–23. The frozen input file and the required order of the steps are in section 20.
+
+- `scripts/check_provenance.py`: every working record still traces to its unchanged source record. `--redaction-log` accepts logged redactions.
+- `scripts/privacy_review.py`: validates a person's explicit privacy decisions and applies them to a **new** working file, with a log of hashes only. Nothing is inferred or redacted automatically.
+- `scripts/second_review.py`: a blind worksheet for a second annotator, built only from privacy-cleared records. It transfers that annotator's labels into a new file and reports agreement, without resolving disagreements.
+- `scripts/dataset_manifest.py`: review-stage counts and collection gaps (`status`), plus versioned dataset snapshots (`snapshot`, `verify`).
+- `scripts/eval_set.py`: freezes an evaluation set from canonically eligible records only, verifies it (including leakage against a training file), and evaluates predictions on it. It refuses to freeze while the readiness audit reports blockers, which is the case today.
+
 ## Limitations
 
-- No real model has been trained or evaluated. The repository has only the 16-row smoke file, and that file must not be used for training. No accuracy figures exist. The evaluation pipeline has only been tested on synthetic, template-made data.
-- `train_baseline.py` still trains on the whole file. Use `evaluate_baseline.py` for anything you want to measure. The XLM-RoBERTa comparison is still to do.
+- **No model is ready for production.** The only real-data models are the M9–M11 research models above. They were trained on 196 single-annotator, non-approved records and tested on 30, so their figures are indicative only. The 16-row smoke file must not be used for training.
+- `train_baseline.py` still trains on the whole file. Use `evaluate_baseline.py` for anything you want to measure. Neither is wired to the frozen evaluation set yet.
 - The leakage check finds identical texts only (ignoring case, spacing and Unicode form), not near-duplicates or paraphrases.
-- No settings are tuned on the validation part yet.
+- No production settings have been chosen. M11 compared a few TF-IDF settings on the validation part as research only.
 - Saved models use joblib (pickle). Load them only from trusted local folders. A SHA-256 hash and a scikit-learn version check reject modified or incompatible files.
 - Cells starting with `=`, `+`, `-` or `@` are exported as written (original text is preserved). Spreadsheet programs may treat them as formulas.
 - The whole file is read into memory (50 MB limit).

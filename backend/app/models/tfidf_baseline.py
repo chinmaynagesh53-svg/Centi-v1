@@ -63,6 +63,8 @@ class TfidfBaseline:
         return cls(build_pipeline().fit(df["text"].tolist(), df["sentiment"].tolist()))
 
     def predict(self, texts: list[str]) -> list[Prediction]:
+        if isinstance(texts, (str, bytes)):  # a bare string would otherwise be classified character by character
+            raise ValueError("texts must be a list of strings, not a single string")
         for i, text in enumerate(texts):
             if not isinstance(text, str) or not text.strip():
                 raise ValueError(f"Input {i} is not a non-empty string")

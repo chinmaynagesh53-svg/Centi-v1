@@ -19,6 +19,7 @@ import argparse
 import os
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 import pandas as pd
@@ -51,10 +52,12 @@ def location_problem(path: Path) -> str | None:
     return None
 
 
-def publish_csv(out: pd.DataFrame, dest: Path) -> None:
+def publish_csv(out: pd.DataFrame, dest: Path,
+                check: Callable[[pd.DataFrame], list[str]] | None = None) -> None:
     """Create dest with exactly `out`, or leave no file at dest at all.
 
-    Writes a temporary file beside dest, reads it back and validates it, then hard-links it
+    Writes a temporary file beside dest, reads it back and validates it (with `check`, which
+    returns error messages, or by default the canonical dataset validator), then hard-links it
     to dest. os.link refuses an existing dest (also one created after the earlier existence
     check) and is atomic on NTFS and POSIX file systems. Where hard links are unsupported
     it raises OSError instead of falling back to a non-atomic copy. The temporary file is
@@ -69,9 +72,9 @@ def publish_csv(out: pd.DataFrame, dest: Path) -> None:
             f.flush()
             os.fsync(f.fileno())
         written = load_dataset(tmp)
-        errors, _ = validate(written)
+        errors = check(written) if check else validate(written)[0]
         if not errors and not written.equals(out):
-            errors = ["written file does not match the approved records"]
+            errors = ["written file does not match the records to publish"]
         if errors:
             raise ValueError("written file failed validation: " + "; ".join(errors))
         if problem := location_problem(dest):  # re-check: the folder may have changed since main()

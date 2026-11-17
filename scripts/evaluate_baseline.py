@@ -56,8 +56,12 @@ class EvaluationRefused(Exception):
 
 
 def _round(value):
+    """4 decimals for report numbers; tiny non-zero floats (e.g. a 3e-5 learning rate) keep 4 significant
+    digits instead of collapsing to 0.0. Values >= 0.001 are formatted exactly as before."""
     if isinstance(value, float):
-        return round(value, 4)
+        if value == 0 or abs(value) >= 1e-3 or value != value:  # value != value: NaN
+            return round(value, 4)
+        return float(f"{value:.4g}")
     if isinstance(value, dict):
         return {k: _round(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):  # tuples become lists, as they do in JSON

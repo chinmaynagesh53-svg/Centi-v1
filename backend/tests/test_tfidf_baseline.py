@@ -41,7 +41,7 @@ class TfidfBaselineTests(unittest.TestCase):
             Prediction(label="happy", confidence=0.5, probabilities={})
 
     def test_predict_rejects_malformed_input(self):
-        for bad in ([""], ["   "], [None], [3]):
+        for bad in ([""], ["   "], [None], [3], [float("nan")], "a bare string"):
             with self.assertRaises(ValueError):
                 self.model.predict(bad)
         self.assertEqual(self.model.predict([]), [])
