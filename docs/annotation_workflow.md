@@ -485,8 +485,10 @@ With `--previous` it also records the history and lists every added, removed or 
 ```text
 .venv\Scripts\python.exe scripts\eval_set.py freeze WORKING --out data\evaluation\eval_v1
 .venv\Scripts\python.exe scripts\eval_set.py verify data\evaluation\eval_v1\manifest.json --working WORKING --train TRAINING.csv
-.venv\Scripts\python.exe scripts\eval_set.py evaluate data\evaluation\eval_v1\manifest.json predictions.csv
+.venv\Scripts\python.exe scripts\eval_set.py evaluate data\evaluation\eval_v1\manifest.json predictions.csv --train TRAINING.csv
 ```
+
+`evaluate` here scores predictions from a model trained elsewhere (for example XLM-R), so it requires that model's training CSV (`--train`) and refuses on any leakage. For TF-IDF, use the pipeline in section 24, which trains the model itself and records provenance.
 
 `verify` fails if any of these is true:
 - the file changed;
@@ -510,3 +512,71 @@ With `--previous` it also records the history and lists every added, removed or 
 | **Canonical eligibility** | Which individual records may be used: `approved` by two independent annotators and passing every check. | `assess()` / `export_canonical()` |
 
 Only the readiness audit decides whether the data is ready. Reaching the guide does not make it ready, and missing the guide does not block a dataset the audit accepts. Natural data will not be balanced: collect more of the scarce cells instead of discarding common ones, and never invent or artificially balance examples.
+
+## 24. The evaluation pipeline (frozen set → training → evaluation)
+
+`scripts/eval_pipeline.py` joins the existing pieces: the dataset manifest (section 23), the frozen evaluation set (section 23) and the TF-IDF model. It adds no new selection or metric logic.
+
+**Pipeline readiness is not evaluation readiness.**
+- *Pipeline readiness* means the tools work and refuse bad inputs. This is tested with synthetic fixtures only.
+- *Evaluation readiness* means a canonical frozen set exists. Today there is none: the canonical eligible count is 0, so `freeze` refuses and every pipeline command refuses with "no frozen evaluation set". **No real evaluation has been run.**
+
+### How a set becomes eligible, and the order of steps
+
+1. Records become canonically eligible (two independent annotators, privacy-cleared, every check passed: sections 12, 20–22).
+2. The readiness audit has no blockers. Then `eval_set.py freeze` writes the frozen set under `data\evaluation\` (section 23). It is never edited, repaired or regenerated. If the data really changes, freeze a **new** set under a new name.
+3. `dataset_manifest.py snapshot` of the working file the set was frozen from (or a later one), with `--eval-manifest`.
+4. Run the pipeline:
+
+```text
+.venv\Scripts\python.exe scripts\eval_pipeline.py check    --dataset data\manifests\DATASET.json --eval-set data\evaluation\eval_v1\manifest.json
+.venv\Scripts\python.exe scripts\eval_pipeline.py train    --dataset data\manifests\DATASET.json --eval-set data\evaluation\eval_v1\manifest.json --out artifacts\evaluations\tfidf_v1
+.venv\Scripts\python.exe scripts\eval_pipeline.py evaluate --dataset data\manifests\DATASET.json --eval-set data\evaluation\eval_v1\manifest.json --model artifacts\evaluations\tfidf_v1 --out artifacts\evaluations\tfidf_v1_eval_1
+```
+
+### What every command checks first (and refuses if any fails)
+
+- The frozen set's manifest exists, is valid JSON and is a canonical set. NON-CANONICAL sets are refused here.
+- `eval_set.verify` passes: the file is unchanged, the members are unchanged, and every member is still eligible in the dataset's working file.
+- The dataset manifest still matches every file and record (`dataset_manifest.py verify`), and its provenance check recorded no problems.
+
+### How training avoids leakage
+
+`train` takes the canonical eligible pool (`export_canonical()`, single-reviewed records excluded) and removes every frozen member by `comment_id` **and** by normalised text. It then re-checks the result independently with `eval_set.verify(train=…)` and refuses on any overlap or below 400 records.
+
+The model folder also gets `training_provenance.json`. This holds no text, only:
+- the dataset and frozen-set manifest hashes;
+- the training IDs and normalised-text hashes;
+- the label and language counts;
+- the model hash and settings.
+
+### What `evaluate` checks and records
+
+It refuses any of these:
+- a model without `training_provenance.json` (for example one made by `train_baseline.py`), because its training data cannot be checked;
+- a model trained against a different frozen set;
+- any recorded training ID or text hash that is an evaluation member;
+- a model file that is missing, changed, or not the one the provenance names.
+
+It writes `evaluation.json` and `predictions.csv` (`comment_id,predicted`, no text). `evaluation.json` records:
+- the run ID and time;
+- the model hash, settings and training dataset;
+- the frozen set and dataset manifest hashes;
+- the sample count, the label distribution and the language × label counts;
+- the metrics and small-sample warnings;
+- the checks that passed;
+- the limitations.
+
+### How failures are handled
+
+- Outputs go only into a **new** folder under `artifacts\evaluations\` (Git-ignored); existing ones are never overwritten.
+- Files are written in a staging folder and renamed at the end. If anything fails, the output folder does not exist and the `.NAME.incomplete-…` staging folder is kept: remove it by hand and rerun.
+- Exit codes: 0 = ok, 1 = refused (the message says what to correct), 2 = unreadable file.
+
+### Limitations
+
+- Only TF-IDF is trained by the pipeline. XLM-R predictions can be scored with `eval_set.py evaluate --train`, which checks leakage but records no model provenance.
+- Leakage checks find identical IDs and normalised text, not paraphrases.
+- `evaluate` does not retrain the model to prove the training run reproduces. It verifies the saved model file by hash.
+- One evaluation does not select a production model (section 5 of `CLAUDE.md`). Overall metrics say nothing about the mixed breakdown.
+- `train_baseline.py` and `evaluate_baseline.py` are earlier development tools. They are not connected to the frozen set, and their results are not frozen-set evaluations.

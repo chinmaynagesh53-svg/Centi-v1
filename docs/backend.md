@@ -259,18 +259,28 @@ Both models have been trained and compared on real data, as **research only**. T
 
 ## Evaluation, privacy and dataset-integrity tools (M13)
 
-The procedures, with commands, are in [annotation_workflow.md](annotation_workflow.md), sections 19–23. The frozen input file and the required order of the steps are in section 20.
+The procedures, with commands, are in [annotation_workflow.md](annotation_workflow.md), sections 19–24. The frozen input file and the required order of the steps are in section 20.
 
 - `scripts/check_provenance.py`: every working record still traces to its unchanged source record. `--redaction-log` accepts logged redactions.
 - `scripts/privacy_review.py`: validates a person's explicit privacy decisions and applies them to a **new** working file, with a log of hashes only. Nothing is inferred or redacted automatically.
 - `scripts/second_review.py`: a blind worksheet for a second annotator, built only from privacy-cleared records. It transfers that annotator's labels into a new file and reports agreement, without resolving disagreements.
 - `scripts/dataset_manifest.py`: review-stage counts and collection gaps (`status`), plus versioned dataset snapshots (`snapshot`, `verify`).
-- `scripts/eval_set.py`: freezes an evaluation set from canonically eligible records only, verifies it (including leakage against a training file), and evaluates predictions on it. It refuses to freeze while the readiness audit reports blockers, which is the case today.
+- `scripts/eval_set.py`: freezes an evaluation set from canonically eligible records only, verifies it (including leakage against a training file), and evaluates predictions on it. `evaluate` requires the model's training CSV (`--train`), so leakage is always checked. It refuses to freeze while the readiness audit reports blockers, which is the case today.
+
+## Evaluation pipeline (M14)
+
+`scripts/eval_pipeline.py` (`check`, `train`, `evaluate`) connects the dataset manifest, the frozen evaluation set and the TF-IDF model. Every command refuses unless:
+- the dataset manifest matches its files and has no provenance problems;
+- the frozen set is canonical, unchanged and still eligible.
+
+`train` excludes every frozen member by ID and by normalised text, and records hashes-only provenance. `evaluate` refuses models without that provenance, models trained against another set, and models with leaked or changed files. It writes a run record with the model, set and dataset hashes, the counts and the metrics. Full procedure: [annotation_workflow.md](annotation_workflow.md), section 24.
+
+The pipeline is tested with synthetic fixtures only. No canonical frozen set exists yet, so it refuses every real run and **no real evaluation has been performed**.
 
 ## Limitations
 
 - **No model is ready for production.** The only real-data models are the M9–M11 research models above. They were trained on 196 single-annotator, non-approved records and tested on 30, so their figures are indicative only. The 16-row smoke file must not be used for training.
-- `train_baseline.py` still trains on the whole file. Use `evaluate_baseline.py` for anything you want to measure. Neither is wired to the frozen evaluation set yet.
+- `train_baseline.py` still trains on the whole file, and `evaluate_baseline.py` uses its own split. Neither is connected to the frozen evaluation set. Use `eval_pipeline.py` for frozen-set evaluations.
 - The leakage check finds identical texts only (ignoring case, spacing and Unicode form), not near-duplicates or paraphrases.
 - No production settings have been chosen. M11 compared a few TF-IDF settings on the validation part as research only.
 - Saved models use joblib (pickle). Load them only from trusted local folders. A SHA-256 hash and a scikit-learn version check reject modified or incompatible files.

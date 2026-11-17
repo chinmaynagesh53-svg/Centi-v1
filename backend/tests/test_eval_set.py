@@ -149,8 +149,21 @@ class EvalSetTests(Folder):
 
     def test_cli_evaluate_refuses_bad_predictions(self):
         self.freeze()
+        manifest = self.dir / "eval" / "manifest.json"
         bad = self.save(pd.DataFrame({"comment_id": ["nope"], "predicted": ["positive"]}), "pred.csv")
-        self.assertEqual(self.quiet(es.main, "evaluate", self.dir / "eval" / "manifest.json", bad)[0], 1)
+        train = self.save(pd.DataFrame({"comment_id": ["t-1"], "text": ["Unrelated synthetic text."],
+                                        "language": ["en"], "sentiment": ["positive"]}), "train.csv")
+        self.assertEqual(self.quiet(es.main, "evaluate", manifest, bad, "--train", train)[0], 1)
+        # Without the model's training file, leakage could not be checked: refused before anything runs.
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            es.main(["evaluate", str(manifest), str(bad)])
+        # Good predictions from a model whose training file contains an evaluation record: refused.
+        df = load_dataset(self.dir / "eval" / "eval_set.csv")
+        good = self.save(pd.DataFrame({"comment_id": df["comment_id"], "predicted": df["sentiment"]}), "good.csv")
+        leaky = self.save(df.iloc[:1], "leaky.csv")
+        self.assertEqual(self.quiet(es.main, "evaluate", manifest, good, "--train", train)[0], 0)
+        code, _ = self.quiet(es.main, "evaluate", manifest, good, "--train", leaky)
+        self.assertEqual(code, 1)
 
 
 class DatasetManifestTests(Folder):

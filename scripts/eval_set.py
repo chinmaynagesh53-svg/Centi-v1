@@ -9,8 +9,10 @@ Usage:
     python scripts/eval_set.py verify data/evaluation/eval_v1/manifest.json \
         [--working CURRENT_WORKING_FILE] [--train TRAINING.csv]
 
-    # Evaluate a model's predictions (CSV: comment_id,predicted) on the frozen set
-    python scripts/eval_set.py evaluate data/evaluation/eval_v1/manifest.json predictions.csv
+    # Evaluate an external model's predictions (CSV: comment_id,predicted) on the frozen set; --train is
+    # that model's training CSV and is required, so leakage is always checked. For TF-IDF, prefer
+    # scripts/eval_pipeline.py, which also trains and records model and dataset provenance.
+    python scripts/eval_set.py evaluate data/evaluation/eval_v1/manifest.json predictions.csv --train TRAINING.csv
 
 Eligible = approved by two independent annotators and passing every check (export_canonical).
 approved_single_review records are excluded unless --include-single-reviewed is given; such a
@@ -137,9 +139,10 @@ def verify(manifest_path: Path, working: pd.DataFrame | None = None, train: pd.D
     return problems
 
 
-def evaluation_report(manifest_path: Path, predictions: pd.DataFrame) -> dict:
-    """Metrics on the frozen set, with sample counts and small-sample warnings. Refuses an unverified set."""
-    if problems := verify(manifest_path):
+def evaluation_report(manifest_path: Path, predictions: pd.DataFrame, train: pd.DataFrame | None = None) -> dict:
+    """Metrics on the frozen set, with sample counts and small-sample warnings. Refuses an unverified set,
+    and with `train` (the CLI requires it) also a model whose training file overlaps the set."""
+    if problems := verify(manifest_path, train=train):
         raise ValueError("evaluation set failed verification: " + "; ".join(problems))
     m = json.loads(manifest_path.read_text(encoding="utf-8"))
     df = load_dataset(manifest_path.parent / m["eval_csv"]["file"])
@@ -177,10 +180,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--include-single-reviewed", action="store_true",
                         help="freeze: allow approved_single_review records (marks the set NON-CANONICAL)")
     parser.add_argument("--working", type=Path, help="verify: current working file (members must still be eligible)")
-    parser.add_argument("--train", type=Path, help="verify: training CSV to check for leakage")
+    parser.add_argument("--train", type=Path, help="verify: training CSV to check for leakage; evaluate: required")
     args = parser.parse_args(argv)
     if (args.mode == "evaluate") != bool(args.predictions):
         parser.error("evaluate needs MANIFEST PREDICTIONS; other modes take one file")
+    if args.mode == "evaluate" and not args.train:
+        parser.error("evaluate needs --train TRAINING.csv (the model's training data) so leakage is always checked")
     try:
         if args.mode == "freeze":
             return _freeze(args)
@@ -188,7 +193,7 @@ def main(argv: list[str] | None = None) -> int:
             problems = verify(args.file, _working(args.working), load_dataset(args.train) if args.train else None)
             print("\n".join(f"  - {p}" for p in problems) or "OK: the frozen evaluation set is unchanged and valid.")
             return 1 if problems else 0
-        report = evaluation_report(args.file, load_dataset(args.predictions))
+        report = evaluation_report(args.file, load_dataset(args.predictions), load_dataset(args.train))
     except DatasetReadError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
