@@ -68,8 +68,12 @@ Every input record appears exactly once in the output, in the same order. Each r
 - **Primary sentiment and breakdown are separate.** A breakdown failure never removes or changes the overall label. It only sets `flagged` and a note.
 - **Failures are never turned into a label.** A failed row keeps `overall_sentiment` empty; it is never set to `neutral`. Only the exception type is recorded, because a model's error message may quote the comment.
 - **One bad row does not stop the others.** If the model fails on the batch, each valid row is retried once on its own. Only that row's failure is recorded.
-- **What stops the whole run:** whole-file errors (see above), a model that returns a different number of predictions than inputs (rows could no longer be matched to results), and an output file that fails reconciliation. `classify_csv.py` exits with code 1 for model problems and 2 for file problems.
-- **Nothing classified:** if no record was classified (every row invalid, or every prediction failed), `classify_csv.py` still writes the output CSV and prints the summary, then exits with code 3, so automation does not report the run as a success. A run where only some rows fail exits with 0; check `processing_error` in the summary.
+- **What stops the whole run:** whole-file errors (see above), a model that returns a different number of predictions than inputs (rows could no longer be matched to results), and an output file that fails reconciliation. An output file that fails reconciliation is left on disk but must not be used.
+- **`classify_csv.py` exit codes:**
+  - `0`: at least one record was classified. This includes runs where some rows failed (invalid input or `prediction failed`); check `processing_error` in the summary.
+  - `1`: the model could not be loaded, returned a different number of predictions than inputs, or the written output failed reconciliation.
+  - `2`: input or file problem (missing, unreadable or malformed CSV, missing columns, output file already exists).
+  - `3`: the output CSV and summary were written, but no record was classified (every row invalid, or every prediction failed), so automation does not report the run as a success.
 - **Language handling:** only the `language` column is checked; the language is not detected from the text. Codes must be exactly `en`, `hi`, `es` or `ru` (`EN` or ` en` count as unsupported). Rows with an unsupported language are exported unclassified.
 - **Uncertain results:** there is no uncertainty threshold, and none is invented. Every prediction keeps its label, and the model's probability is exported in `confidence` so low-confidence rows can be filtered. For the breakdown, `flagged` is the uncertain or rejected state.
 

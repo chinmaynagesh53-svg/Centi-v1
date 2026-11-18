@@ -3,8 +3,12 @@
 Usage:
     python scripts/classify_csv.py input.csv output.csv --model-dir backend/trained_models/tfidf_logreg_v1
 
-Exit codes: 0 = done, 1 = model could not be loaded or broke its contract, 2 = input/output file problem,
-3 = output written but no record was classified (every row invalid or failed; see the summary).
+Exit codes:
+    0 = at least one record classified (some rows may still have failed; see processing_error in the summary)
+    1 = model could not be loaded, returned the wrong number of predictions, or the written output failed
+        reconciliation (that output file must not be used)
+    2 = input/output file problem
+    3 = output written but no record was classified (every row invalid or failed; see the summary)
 Rows whose prediction failed are still exported, with `processing_error` set; the summary counts them.
 Everything runs locally. Only counts are printed, never comment text.
 """
