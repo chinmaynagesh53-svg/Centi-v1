@@ -54,7 +54,7 @@ Each row is one complete comment. Never split a comment over several rows, and n
 |---|---|
 | `source_category` | The kind of source, e.g. `own_support_tickets`, `own_app_reviews`, `licensed_dataset`, `volunteer_written`. Required. |
 | `collection_date` | The date you collected it, as `YYYY-MM-DD` (e.g. `2026-11-16`). Required. |
-| `source_reference` | Optional. An internal reference that lets *you* find the original again, such as a ticket number or a file name. Never a person's name, e-mail, phone number or profile link. |
+| `source_reference` | Optional. An internal reference that lets *you* find the original again, such as a ticket number or a file name. Never a person's name, e-mail, phone number or profile link. A public post link is not an internal reference: it opens the author's post and profile even without a username in it, and leads back to the unredacted original. `privacy_review.py` therefore leaves this field blank in every working file it creates; the original stays only in the unchanged earlier files, found by `comment_id`. |
 | `permission_status` | `granted` (the owner of the text agreed, or it is your organisation's own data and its terms allow this use), `licensed` (it comes with a licence that allows training use), `pending`, `unknown` or `denied`. Required. |
 | `anonymized` | `yes` (personal details were replaced, see section 4), `not_needed` (it contained none) or `no`. Required. |
 | `collection_method` | How it was obtained, e.g. `manual copy from support system`, `export from licensed corpus`. Required. |

@@ -10,6 +10,7 @@ import pandas as pd
 from backend.app.services.annotation import assess
 from backend.tests.test_annotation import data_tempdir, frame, record
 from scripts import privacy_review as pr
+from scripts import second_review as sr
 from scripts.check_provenance import trace
 from scripts.validate_dataset import REQUIRED_COLUMNS, load_dataset
 
@@ -97,6 +98,31 @@ class PrivacyTests(unittest.TestCase):
         self.assertEqual(trace(out, {"src.csv": src}, log), {})
         out.loc[1, "text"] = "Edited again."
         self.assertIn("text differs from the source record", trace(out, {"src.csv": src}, log))
+
+    def test_source_reference_blanked_and_inherited(self):
+        link = "https://x.com/i/status/1234567890"  # synthetic
+        self.work["source_reference"] = link
+        sheet = sheet_for(self.work, {"syn-0001": ("not_needed", ""), "syn-0002": ("redact", "Synthetic [NAME].")})
+        out, log = pr.apply(sheet, self.work, "p.csv", "abc")
+        self.assertTrue((out["source_reference"] == "").all())  # every record, decided or pending
+        self.assertTrue((self.work["source_reference"] == link).all())  # input untouched
+        self.assertNotIn("1234567890", out.to_csv() + log.to_csv())
+        same = [c for c in out.columns if c not in ("source_reference", "text", "anonymized", "notes")]
+        self.assertTrue(out[same].equals(self.work[same]))
+        self.assertEqual(out["comment_id"].tolist(), self.work["comment_id"].tolist())
+        self.assertEqual(out["text"].tolist()[2:], self.work["text"].tolist()[2:])
+        self.assertEqual(out.loc[0, "text"], self.work.loc[0, "text"])
+        src = pd.DataFrame({"comment_id": self.work["comment_id"], "text": self.work["text"],
+                            "language": "en", "sentiment": "positive"})[REQUIRED_COLUMNS]
+        self.assertEqual(trace(out, {"src.csv": src}, log), {})  # still traceable without the link
+        # The next step (second review) copies the working file, so the blank is inherited.
+        sheet2 = pd.DataFrame([{"source_file": "src.csv", "comment_id": "syn-0001", "language": "en",
+                                "text": out.loc[0, "text"], "my_label": "positive", "uncertain": "no",
+                                "review_notes": ""}], columns=sr.SHEET_COLUMNS, dtype=str)
+        refusals, nxt = sr.transfer(sheet2, out.assign(annotator_1="A1", label_2="", annotator_2="", adjudicator="",
+                                                     adjudicated_label="", review_status="pending"), "B2", "s.csv")
+        self.assertEqual(refusals, [])
+        self.assertTrue((nxt["source_reference"] == "").all())
 
     def test_cli_never_modifies_inputs(self):
         tmp = data_tempdir()

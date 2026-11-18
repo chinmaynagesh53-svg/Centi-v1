@@ -28,6 +28,8 @@ listed. A blank anonymized (e.g. a pilot record) counts as undecided, like no.
 The redaction log has one row per applied decision with the sha256 of the original and new
 text (never the text), so check_provenance.py --redaction-log can trace redacted records to
 their unchanged source. Source files, the worksheet and the input working file are never modified.
+The new working file has source_reference blank for every record (a post link identifies the author
+even after redaction); the original stays in the unchanged input file, found by comment_id.
 Exit codes: 0 = valid (and written with --write), 1 = refused or contradictions found, 2 = unreadable.
 """
 
@@ -113,6 +115,8 @@ def apply(sheet: pd.DataFrame, work: pd.DataFrame, sheet_name: str, sheet_sha: s
     if refusals:
         raise ValueError("refused: " + "; ".join(refusals))
     out, log = work.copy(), []
+    # Post links lead to the author even after redaction; the frozen input keeps them, traceable by comment_id.
+    out["source_reference"] = ""
     for r in ok.itertuples():
         i, decision, before = r.row_pos, r.privacy_review_decision, work["text"].iat[r.row_pos]
         after = r.redacted_text if decision == "redact" else before
@@ -125,7 +129,7 @@ def apply(sheet: pd.DataFrame, work: pd.DataFrame, sheet_name: str, sheet_sha: s
         log.append([r.comment_id.strip(), decision, sheet_name, sheet_sha, text_sha256(before), text_sha256(after),
                     (today or date.today()).isoformat()])
     changed = [c for c in ANNOTATION_COLUMNS if not out[c].equals(work[c])]
-    if not set(changed) <= {"text", "anonymized", "notes"}:
+    if not set(changed) <= {"text", "anonymized", "notes", "source_reference"}:
         raise ValueError(f"internal error: privacy apply would change {changed}")
     return out, pd.DataFrame(log, columns=LOG_COLUMNS, dtype=str)
 
