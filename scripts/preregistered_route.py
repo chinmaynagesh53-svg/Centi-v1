@@ -11,7 +11,8 @@ Design: docs/evaluation/v1_en_scoring_route_design.md, as amended by docs/decisi
      must not exist: this fixed path is the one-run guard
   3  read the P5 file below, validate every field, record its SHA-256
   4  code manifest: SHA-256 of every .py under backend/app/ and scripts/ equals P5's list exactly (nothing added,
-     removed or changed); `git rev-parse HEAD` equals its commit; `git status --porcelain` shows no pinned file;
+     removed or changed); its commit is an ancestor of HEAD (owner decision B2, 2026-11-24: later commits are
+     allowed while every pinned file stays unchanged); `git status --porcelain` shows no pinned file;
      installed torch, transformers, scikit-learn, numpy, pandas equal P5's versions; tripwire: every loaded
      backend.app/scripts module comes from a pinned file under this repository with its pinned hash (re-run at
      step 10, after the load). A change needs a recorded owner decision and a new P5, never an override flag
@@ -259,8 +260,11 @@ def check_code(p5: dict, root: Path, git=None, versions=None) -> None:
     if added or removed or changed:
         raise Refused(f"code differs from the pre-registered manifest: {len(added)} added, {len(removed)} removed, "
                       f"{len(changed)} changed. A change needs a recorded owner decision and a new P5 file")
-    if git("rev-parse", "HEAD").strip() != p5["code_manifest"]["commit"]:
-        raise Refused("HEAD is not the pre-registered commit")
+    # owner decision B2 (2026-11-24): later commits are allowed if the pinned commit is an ancestor of HEAD; the hash
+    # check above and the status check below keep every pinned file byte-identical to the pin in HEAD and on disk
+    commit = p5["code_manifest"]["commit"]
+    if git("merge-base", commit, "HEAD").strip() != commit:
+        raise Refused("the pre-registered commit is not an ancestor of HEAD")
     status = git("status", "--porcelain=v1", "-z", "--untracked-files=all", "--", *CODE_DIRS)
     if dirty := _dirty(status) & pinned.keys():
         raise Refused(f"{len(dirty)} pinned file(s) are not committed as they are (git status shows them)")

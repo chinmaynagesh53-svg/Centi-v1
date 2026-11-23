@@ -6,6 +6,7 @@ import functools
 import io
 import json
 import shutil
+import subprocess
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -138,7 +139,7 @@ class Route(unittest.TestCase):
         self.write_json(self.manifest, m)
 
     def git(self, *args):
-        return COMMIT if args[0] == "rev-parse" else self.status
+        return {"rev-parse": COMMIT, "merge-base": COMMIT}.get(args[0], self.status)
 
     def load(self, model_dir):
         self.loaded += 1
@@ -224,9 +225,44 @@ class Route(unittest.TestCase):
                 for p, b in snapshot.items():
                     p.write_bytes(b)
 
-    def test_commit_differs(self):
-        self.git = lambda *a: "d" * 40 if a[0] == "rev-parse" else ""
-        self.refuses("HEAD is not the pre-registered commit")
+    def test_commit_not_ancestor_of_head(self):
+        self.git = lambda *a: {"rev-parse": "e" * 40, "merge-base": "d" * 40}.get(a[0], "")
+        self.refuses("not an ancestor of HEAD")
+
+    def test_ancestry_with_real_git(self):
+        def git(*a):
+            return subprocess.run(["git", "-C", str(self.code), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                                   "-c", "commit.gpgsign=false", *a], capture_output=True, check=True, text=True).stdout
+        git("init", "-q")
+        git("add", "-A")
+        git("commit", "-qm", "pinned")
+        p5 = self.p5()
+        p5["code_manifest"]["commit"] = pinned = git("rev-parse", "HEAD").strip()
+        (self.code / "notes.md").write_text("docs\n", encoding="utf-8")
+        git("add", "-A")
+        git("commit", "-qm", "later docs")
+        pr.check_code(p5, self.code, None, self.libs.get)  # later commit, pinned files unchanged: passes
+        git("checkout", "-qb", "side", pinned)
+        (self.code / "other.md").write_text("x\n", encoding="utf-8")
+        git("add", "-A")
+        git("commit", "-qm", "side")
+        p5["code_manifest"]["commit"] = git("rev-parse", "HEAD").strip()
+        git("checkout", "-q", "-")  # back to the first branch: the side commit is not an ancestor
+        with self.assertRaisesRegex(ep.Refused, "not an ancestor"):
+            pr.check_code(p5, self.code, None, self.libs.get)
+        p5["code_manifest"]["commit"] = pinned
+        route = self.code / "scripts/route.py"
+        route.write_text("# edited\n", encoding="utf-8")
+        git("add", "-A")
+        git("commit", "-qm", "later commit modifies a pinned file")
+        with self.assertRaisesRegex(ep.Refused, "1 changed"):
+            pr.check_code(p5, self.code, None, self.libs.get)
+        route.write_text("# synthetic scripts/route.py\n", encoding="utf-8")  # disk restored, HEAD still modified
+        with self.assertRaisesRegex(ep.Refused, "1 pinned file"):
+            pr.check_code(p5, self.code, None, self.libs.get)
+        git("add", "-A")
+        git("commit", "-qm", "restored")
+        pr.check_code(p5, self.code, None, self.libs.get)  # changed and restored: HEAD's code equals the pin
 
     def test_dirty_pinned_file(self):
         self.status = " M scripts/route.py\0"
