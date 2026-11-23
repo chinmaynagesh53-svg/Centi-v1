@@ -108,12 +108,13 @@ class Route(unittest.TestCase):
     def write_json(path, data):
         path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
-    def write_w5(self, weights=None, worst_p95=100.0):
+    def write_w5(self, weights=None, worst_p95=100.0, cpu="Intel(R) Core(TM) i3-1005G1 CPU @ 1.20GHz"):
         h = weights or self.weights_sha
         summary = {k: {"limit": lim, "unit": u, "median": lim / 2, "worst": lim / 2} for k, (lim, u) in bw.LIMITS.items()}
         summary["single_p95_ms"]["worst"] = worst_p95
         self.write_json(self.dir / "w5.json", {"format": bw.FORMAT, "runs": [{"weights_sha256": h}] * bw.RUNS,
-                                               "model": {"weights_sha256": h}, "summary": summary})
+                                               "model": {"weights_sha256": h}, "summary": summary,
+                                               "machine": {"cpu": cpu}})
 
     def p5(self, statistic="median"):
         return {"format": pr.FORMAT, "created": "2000-01-01", "set_id": SET_ID,
@@ -414,6 +415,12 @@ class Route(unittest.TestCase):
         self.write_w5(weights="e" * 64)
         self.write_p5()
         self.refuses("weights_sha256 differs")
+        self.assertEqual(self.loaded, 0)
+
+    def test_w5_other_cpu_refused(self):
+        self.write_w5(cpu="Intel(R) Core(TM) i7-1165G7 CPU @ 2.80GHz")
+        self.write_p5()
+        self.refuses("approved i3-1005G1 test machine")
         self.assertEqual(self.loaded, 0)
 
     def test_w5_result_hash_differs(self):

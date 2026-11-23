@@ -404,6 +404,9 @@ def checked_load(p5: dict, root: Path, load=None):
             raise Refused("the W5 benchmark was not taken on the pre-registered weights (weights_sha256 differs)")
         if any(w5["summary"][k]["limit"] != v for k, v in W5_LIMITS.items()):
             raise Refused("the W5 benchmark's limits are not the approved ones")
+        # shortcut: checks the CPU model, not the specific laptop (no hostname is recorded, for privacy)
+        if "i3-1005G1" not in w5["machine"]["cpu"]:
+            raise Refused("the W5 benchmark was not taken on the approved i3-1005G1 test machine")
     except (KeyError, TypeError, AttributeError):
         raise Refused("the W5 benchmark result is incomplete") from None
     try:
