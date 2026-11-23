@@ -9,10 +9,15 @@ import pandas as pd
 
 from backend.app.services.annotation import assess
 from backend.tests.test_annotation import data_tempdir, frame, record
+from backend.tests.registry_sandbox import sandbox
 from scripts import privacy_review as pr
 from scripts import second_review as sr
 from scripts.check_provenance import trace
 from scripts.validate_dataset import REQUIRED_COLUMNS, load_dataset
+
+
+def setUpModule():
+    unittest.enterModuleContext(sandbox())
 
 
 def sheet_for(work, decisions):
@@ -38,7 +43,7 @@ class PrivacyTests(unittest.TestCase):
         self.assertEqual(rows.loc["syn-0002", ["text", "anonymized"]].tolist(), ["Synthetic [NAME].", "yes"])
         self.assertEqual(rows.loc["syn-0003", "anonymized"], "no")  # excluded: stays blocked
         self.assertIn("privacy: exclude", rows.loc["syn-0003", "notes"])
-        # Pending records unchanged and still blocked; permission alone never clears privacy.
+        # Pending records unchanged and still blocked.
         self.assertTrue(out.iloc[3:].equals(self.work.iloc[3:]))
         self.assertTrue(assess(out)[0]["approval_blocked"].iloc[3:].all())
         self.assertEqual(log["comment_id"].tolist(), ["syn-0001", "syn-0002", "syn-0003"])

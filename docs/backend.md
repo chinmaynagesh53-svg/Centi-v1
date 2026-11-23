@@ -1,5 +1,7 @@
 # Centi V1 — Backend (Milestone 2)
 
+> **Consumed-record guard (Phase 1, not activated).** Dataset preparation, export, readiness, manifests, freezing, verification and evaluation refuse until the [consumed-record registry](decisions/consumed_registry.md) is built and pinned by the owner. The commands below for those steps will refuse. A match later refuses the whole input, with no override. Training stays blocked, and no independent fresh evaluation set exists. Ordinary CSV classification is unaffected.
+
 Workflow: **CSV input → validation → overall classification → mixed breakdown (only for `mixed`) → classified CSV export.** Everything runs locally. No external APIs.
 
 ## Layout
@@ -8,20 +10,25 @@ Workflow: **CSV input → validation → overall classification → mixed breakd
 |---|---|
 | `backend/app/schemas/sentiment.py` | Label sets, `Prediction`, `BreakdownPortion`, `BreakdownResult`, export column list |
 | `backend/app/models/base.py` | `SentimentClassifier` interface (`predict(texts) -> list[Prediction]`) |
-| `backend/app/models/tfidf_baseline.py` | Model A: TF-IDF (character n-grams) + Logistic Regression: train, predict, save, load |
+| `backend/app/models/loader.py` | Loads the one model a run uses: explicit type, readiness states, production-provenance check, identity for the summary, structured log events |
+| `backend/app/models/xlm_roberta.py` | Model B: XLM-RoBERTa: train, predict, save, load (hash, version, `max_length` and complete-weights checks) |
+| `backend/app/models/tfidf_baseline.py` | Model A: TF-IDF (character n-grams) + Logistic Regression: train, predict, save, load. Also `TfidfLinearSvm` (same features, Linear SVM, labels only; a `train-validate` candidate, not servable) |
 | `backend/app/services/ingestion.py` | Load input CSV, check each row, assign IDs when absent |
 | `backend/app/services/mixed_breakdown.py` | Breakdown interface and strict validation of extracted portions |
 | `backend/app/services/csv_pipeline.py` | Runs the workflow end to end, and exports |
 | `backend/app/services/evaluation.py` | Train/validation/test split, leakage check, metrics, data-size check |
-| `scripts/train_baseline.py` | Command line: train and save the baseline |
-| `scripts/evaluate_baseline.py` | Command line: split, train on the training part, evaluate, write reports |
-| `scripts/classify_csv.py` | Command line: classify a CSV with a saved model |
+| `scripts/train_baseline.py` | **Blocked**: refuses to run until consumed evaluation records can be reliably excluded |
+| `scripts/evaluate_baseline.py` | **Retired**: refuses to run. Kept for the report helpers other scripts import; use `eval_pipeline.py` |
+| `scripts/classify_csv.py` | Command line: classify a CSV with a saved model, or check model readiness (`--check-model`) |
 | `backend/app/services/annotation.py` | Annotation working file: review states, quality checks, progress counts, canonical export |
 | `scripts/annotation_progress.py` | Command line: annotation progress report (counts only, no text) |
-| `scripts/export_annotations.py` | Command line: export approved annotations to `comment_id,text,language,sentiment` |
-| `docs/templates/annotation_template.csv` | Header-only annotation template (see [annotation_workflow.md](annotation_workflow.md)) |
+| `scripts/export_annotations.py` | Command line: export approved annotations that pass every check to `comment_id,text,language,sentiment` (see [Annotation eligibility and schema 2](#annotation-eligibility-and-schema-2)) |
+| `docs/templates/annotation_template_v2.csv` | Header-only annotation template, schema 2 (see [annotation_workflow.md](annotation_workflow.md)) |
+| `backend/app/api/app.py` | Local web application: HTTP endpoints over the services above, job folders, 24-hour retention, one-job lock (see [Web application](#web-application-local-api)) |
+| `backend/app/static/` | Browser interface: `index.html`, `app.js`, `styles.css` (plain files, no build step) |
+| `scripts/serve_app.py` | Command line: start the web application on `127.0.0.1` |
 
-The services work without an HTTP server. `backend/app/api/` is still empty: FastAPI is not installed, and adding it needs approval.
+The services work without an HTTP server; the web application is a thin layer over them. Its dependencies are in `requirements-app.txt`, separate from `requirements-ml.txt`. The owner's guide is [app_user_guide.md](app_user_guide.md).
 
 ## Commands (run from `D:\Centi-v1`)
 
@@ -29,14 +36,18 @@ The services work without an HTTP server. `backend/app/api/` is still empty: Fas
 # 1. Validate a labelled dataset
 .venv\Scripts\python.exe scripts\validate_dataset.py path\to\labelled.csv
 
-# 2. Train the baseline (refuses < 400 rows unless --allow-small, which is for pipeline testing only)
-.venv\Scripts\python.exe scripts\train_baseline.py path\to\labelled.csv backend\trained_models\tfidf_logreg_v1
+# 2. Training is temporarily blocked: consumed evaluation records cannot yet be reliably excluded, so there is no
+#    training command to run. train_baseline.py and eval_pipeline.py train / train-validate refuse.
 
-# 2b. Evaluate the baseline (split, train on 70%, test on held-out 15%); the output folder must be new
-.venv\Scripts\python.exe scripts\evaluate_baseline.py path\to\labelled.csv artifacts\evaluations\tfidf_logreg_run1 --seed 42
+# 2b. Evaluation uses eval_pipeline.py only (evaluate_baseline.py is retired). It needs a fresh frozen set; none exists yet.
+#     Check the inputs first. The evaluate step (for an existing model; training is blocked) is in annotation_workflow.md, "How a set becomes eligible, and the order of steps".
+.venv\Scripts\python.exe scripts\eval_pipeline.py check --dataset data\manifests\DATASET.json --eval-set data\evaluation\EVAL\manifest.json
 
-# 3. Classify a CSV
-.venv\Scripts\python.exe scripts\classify_csv.py input.csv output.csv --model-dir backend\trained_models\tfidf_logreg_v1
+# 3. Check a model, then classify a CSV (see "Model loading and readiness")
+.venv\Scripts\python.exe scripts\classify_csv.py --check-model --model-type xlmr --model-dir backend\trained_models\xlmr_v1
+.venv\Scripts\python.exe scripts\classify_csv.py input.csv output.csv --model-type xlmr --model-dir backend\trained_models\xlmr_v1
+# An existing model from train_baseline.py has no training provenance, so it runs only as research:
+.venv\Scripts\python.exe scripts\classify_csv.py input.csv output.csv --model-type tfidf --model-dir backend\trained_models\tfidf_logreg_v1 --research
 
 # Tests
 .venv\Scripts\python.exe -m unittest discover backend/tests
@@ -69,9 +80,10 @@ Every input record appears exactly once in the output, in the same order. Each r
 - **Failures are never turned into a label.** A failed row keeps `overall_sentiment` empty; it is never set to `neutral`. Only the exception type is recorded, because a model's error message may quote the comment.
 - **One bad row does not stop the others.** If the model fails on the batch, each valid row is retried once on its own. Only that row's failure is recorded.
 - **What stops the whole run:** whole-file errors (see above), a model that returns a different number of predictions than inputs (rows could no longer be matched to results), and an output file that fails reconciliation. An output file that fails reconciliation is left on disk but must not be used.
+- **Data-use notice:** every output row has a `data_use_notice` column holding `DATA_USE_NOTICE` (from `backend/app/services/annotation.py`), and the `classify_csv.py` summary has a `data_use_notice` field. It is a disclosure only; nothing validates or branches on it. An input that already has a `data_use_notice` column is refused like any other output-column clash.
 - **`classify_csv.py` exit codes:**
   - `0`: at least one record was classified. This includes runs where some rows failed (invalid input or `prediction failed`); check `processing_error` in the summary.
-  - `1`: the model could not be loaded, returned a different number of predictions than inputs, or the written output failed reconciliation.
+  - `1`: the model is unavailable, invalid or not production (no output file is written), returned a different number of predictions than inputs, or the written output failed reconciliation.
   - `2`: input or file problem (missing, unreadable or malformed CSV, missing columns, output file already exists).
   - `3`: the output CSV and summary were written, but no record was classified (every row invalid, or every prediction failed), so automation does not report the run as a success.
 - **Language handling:** only the `language` column is checked; the language is not detected from the text. Codes must be exactly `en`, `hi`, `es` or `ru` (`EN` or ` en` count as unsupported). Rows with an unsupported language are exported unclassified.
@@ -79,7 +91,7 @@ Every input record appears exactly once in the output, in the same order. Each r
 
 ### Verifying input/output reconciliation
 
-After writing, `process_csv` reads the output file back and checks that its `comment_id` list equals the input records, in order. If not, it raises an error. The summary printed by `classify_csv.py` holds only counts:
+After writing, `process_csv` reads the output file back and checks that its `comment_id` list equals the input records, in order. If not, it raises an error. The summary printed by `classify_csv.py` holds counts only, plus the `model` identity object described in [Model loading and readiness](#model-loading-and-readiness):
 
 - `rows` = number of input records = number of output rows
 - `classified + invalid = rows`
@@ -87,6 +99,108 @@ After writing, `process_csv` reads the output file back and checks that its `com
 - sum of `processing_error` counts = `invalid`
 
 To check by hand: the output has the same number of data rows as the input, and its first columns are the input columns with unchanged values.
+
+## Model loading and readiness
+
+`classify_csv.py` uses exactly one model, named by `--model-type` (`tfidf` or `xlmr`, required) and `--model-dir`. `backend/app/models/loader.py` loads it:
+
+- **Explicit type.** The folder's `metadata.json` must name the requested type. Otherwise the run is refused (`model_type_mismatch`). Nothing is detected, substituted or tried instead.
+- **Checkpoint checks** are done by the model's own `load()`:
+  - every file matches its recorded SHA-256, with no extra or missing files (XLM-R);
+  - the model predicts exactly the four labels;
+  - the library versions match the ones recorded at saving (scikit-learn for TF-IDF; PyTorch and Transformers for XLM-R).
+
+  XLM-R loads only local files and refuses a checkpoint whose weights are incomplete, because transformers would fill those weights with random values. It uses the `max_length` saved in the checkpoint's metadata. The base-model loader `load_base()` (random classification head) is used only for training, never for classification.
+- **Production provenance.** A production run needs a valid `training_provenance.json` (written by `eval_pipeline.py train`, which is now blocked; format `centi-training-run/1`) in the model folder. It must:
+  - name this model type and this exact checkpoint (`model_sha256` = the weights hash in `metadata.json`; for XLM-R also the same base model and training config);
+  - identify the training run (`created_utc`; the summary also gives the provenance file's SHA-256, which `eval_pipeline.py evaluate` records as `training_provenance_sha256`);
+  - identify the dataset manifest and working file (SHA-256);
+  - identify a canonical frozen evaluation set (`split_id`, manifest and CSV SHA-256);
+  - record the training/evaluation separation: training rows, one unique ID and one text hash per row, and the counts of frozen members excluded. The rows must equal `training_rows` in `metadata.json`.
+
+  Serving does not re-read the frozen evaluation set (a protected artifact), so it cannot repeat the leakage check. That check runs at training time and again in `eval_pipeline.py evaluate`.
+- **`--research`** loads a checkpoint without valid production provenance (for example one from `train_baseline.py`). It is never the default. All file, label and version checks still apply. The summary then says `"production": false` with a research note.
+- **`production: true` is not a selection.** It only means the provenance check passed. Choosing the production model is a separate owner decision, and every summary says so in `selection_note`.
+
+**States** (`--check-model` prints them as JSON and classifies nothing):
+
+| Status | Meaning | Exit code |
+|---|---|---|
+| `ready` | Checks and production provenance passed | 0 |
+| `research_only` | Loaded with `--research`; not production | 0 |
+| `unavailable` | `model_dir_missing`, `metadata_missing` | 1 |
+| `invalid` | `unknown_model_type`, `metadata_unreadable`, `model_type_mismatch`, `files_mismatch`, `hash_mismatch`, `library_version_mismatch`, `config_invalid`, `weights_incomplete`, `labels_mismatch`, `checkpoint_invalid` (TF-IDF load refusal, including a scikit-learn version mismatch), `load_failed` | 1 |
+| `not_production` | `provenance_missing`, `provenance_unreadable`, `provenance_invalid`, `provenance_mismatch` | 1 |
+
+If the model cannot be loaded, classification stops before reading the input, and **no output file is written**.
+
+**Run summary.** The classification summary gains a `model` object holding:
+- the type and name, and the folder name;
+- `weights_sha256` and `metadata_sha256`;
+- the training rows and library versions;
+- for XLM-R: the base model revision and `max_length`;
+- `production`;
+- `provenance`: its SHA-256, `created_utc`, the dataset manifest SHA-256, and the evaluation set `split_id` and manifest SHA-256;
+- `selection_note`.
+
+**Logs.** One JSON line per event on stderr (logger `centi.model`); stdout stays the summary:
+- `model_loaded`: type, weights hash, `production`, provenance hash;
+- `model_unavailable`: type, status, reason code;
+- `run_finished`: exit code, type, weights hash, `production`, duration, and row counts.
+
+Logs never contain comment text, comment IDs, exception messages or file contents.
+
+## Web application (local API)
+
+`scripts/serve_app.py` starts a FastAPI app with uvicorn on **`127.0.0.1` only** (there is no option for other addresses). It reuses `load_model`, `process_csv`, `ingest_csv` (through `process_csv`), `log_event` and `OUTPUT_COLUMNS` unchanged; it adds no validation or classification logic of its own.
+
+```text
+.venv\Scripts\python.exe -m pip install -r requirements-app.txt
+.venv\Scripts\python.exe scripts\serve_app.py --model-type xlmr --model-dir backend\trained_models\xlmr_v1 [--research] [--port 8000]
+```
+
+**Model.** Loaded once at startup with `load_model`. `/api/model` returns the same record `check_model()` would (`status`, `reason`, `message`, `production`, `model`), built from that single load, plus `data_use_notice`. The app starts whatever the status. Classification is allowed only when the status is `ready`, or `research_only` when the owner started the server with `--research`; every research result says `"production": false`. There is no fallback model, no download and no switching per upload.
+
+**Endpoints.** Every error body is `{"error": "<code>", "message": "<text>"}`. Messages never contain comment text or file names.
+
+| Method and path | Request | Success |
+|---|---|---|
+| `GET /api/health` | — | `{"status": "ok"}`: the HTTP app is running. Says nothing about the model. |
+| `GET /api/model` | — | The `check_model()` record above, plus `data_use_notice`. |
+| `POST /api/classify` | multipart: `file` (required `.csv`), `text_column` (optional, default `text`) | `job_id`, `summary` (exactly the `process_csv` summary: `rows`, `classified`, `invalid`, `overall_sentiment`, `breakdown_status`, `processing_error` counts), `model` (identity), `production`, `expires_utc`, `warning` (set when no record was classified, else `null`), `data_use_notice` |
+| `GET /api/jobs/{job_id}` | — | `summary`, `text_column`, `model` (type, name, weights hash), `production`, `expires_utc`, `data_use_notice` |
+| `GET /api/jobs/{job_id}/rows` | `offset` (≥ 0, default 0), `limit` (1–200, default 50), `sentiment` (one of the four labels, optional), `errors_only` (`true`/`false`) | `total` (after filtering), `offset`, `limit`, `text_column`, `rows`: `row_number`, `comment_id`, `text`, `language` and the six output columns. Invalid rows are always included unless filtered by `sentiment`. `data_use_notice` once per page (not per row). |
+| `GET /api/jobs/{job_id}/download` | — | The pipeline's verified output CSV, byte for byte (UTF-8 with BOM) |
+
+| HTTP | Error code | When |
+|---|---|---|
+| 503 | `model_unavailable` | No usable model; the body also has the model `status` and `reason` |
+| 415 | `not_csv` | The file name does not end in `.csv` |
+| 413 | `too_large` | Over 50 MB (`MAX_FILE_BYTES`), by `Content-Length` or while copying |
+| 400 | `ingestion_error` | Any whole-file error from `ingest_csv` (empty, not UTF-8, malformed, repeated or missing columns, output-column clash, no records) |
+| 400 | `invalid_request` | Bad or missing parameter (names only, never values) |
+| 409 | `busy` | Another classification is running |
+| 500 | `output_failed` | The model broke its contract, the output failed reconciliation, or a disk error. The job folder is deleted: no unverified output is kept |
+| 404 | `job_not_found` | Unknown, malformed or expired job ID |
+| 403 | `forbidden_origin` | A POST from another site's page |
+| 500 | `internal_error` | Anything unexpected (no stack trace is returned) |
+
+**Jobs and retention.** Each classification gets its own folder `artifacts/app_jobs/<job_id>/` (Git-ignored), where `job_id` is 32 random hex characters. Paths are built only from IDs that match exactly that shape, so a request can never reach another folder. The upload is copied in as `input.csv` and **deleted as soon as classification ends**; the folder keeps only `output.csv` (the verified pipeline output) and `job.json` (creation time, summary, text column, model identity). Jobs **expire 24 hours after creation**: from then on every job endpoint answers 404, and the folder is deleted at the next cleanup. Cleanup runs when the app starts and before every classification. It never deletes a job that is being classified, paged or downloaded, never touches folders whose names are not job IDs, and a folder it cannot delete (for example, open in Excel) is logged and retried next time. Uploads over 1 MB are spooled while receiving to `artifacts/app_jobs/.upload_tmp/` (temporary files Windows deletes when closed), not to the user's TEMP folder.
+
+**One job at a time.** A non-blocking lock covers each classification and is released in a `finally` block, so an error can never leave the app locked.
+
+**Local-only boundary.** Bound to `127.0.0.1`; requests whose `Host` is not `127.0.0.1` or `localhost` are refused (protects against DNS-rebinding pages); POSTs carrying another site's `Origin` are refused. Responses carry `Content-Security-Policy: default-src 'self'` and `X-Content-Type-Options: nosniff`. The page loads nothing from the internet and calls only `/api`. It shows the server's `data_use_notice` in a persistent footer and next to the results. There is no login: anyone using this Windows account on this computer can open it. No database or Supabase is used.
+
+**Logs** (logger `centi.model`, JSON lines on stderr) add `app_job_finished` (type, weights hash, `production`, duration, row counts), `app_job_failed` (error code, duration), `app_jobs_cleaned` (removed and failed counts) and `app_error` (exception type). Uvicorn's access log shows request paths, which hold job IDs and filter values only.
+
+**Tests.**
+
+```text
+.venv\Scripts\python.exe -m unittest discover backend/tests -p test_api.py
+.venv\Scripts\python.exe -m unittest discover backend/tests -p test_frontend.py
+```
+
+`test_api.py` uses synthetic rows and a stand-in classifier defined only in the test file, injected by patching the loader. `test_frontend.py` checks the static files against the API (ids, endpoints, error codes, statuses, safe rendering, no external calls, CSP-compatible markup) and, when Microsoft Edge is installed, runs the real page in headless Edge against an app with no model.
 
 ## Output CSV schema
 
@@ -100,6 +214,7 @@ The output contains all original columns, in their original order and with their
 | `sentiment_breakdown` | JSON list `[{"text": "...", "sentiment": "positive"}, ...]`, only when status is `ok`. Otherwise empty. |
 | `breakdown_note` | Why a breakdown is unavailable or flagged. |
 | `processing_error` | Why a row was not classified: an input problem, or `prediction failed (<error type>)`. Empty for classified rows. |
+| `data_use_notice` | The data-use notice (`DATA_USE_NOTICE`), on every row, including invalid ones. A column, because a CSV comment line would break readers. |
 
 ## Mixed breakdown: current status
 
@@ -116,9 +231,9 @@ A real extractor needs a span-annotated dataset: mixed comments with exact posit
 
 ## Evaluation (Milestone 3)
 
-`scripts/evaluate_baseline.py` answers one question: how well does the baseline label comments it has never seen?
+**`scripts/evaluate_baseline.py` is retired (2026-11-22).** It cannot protect held-out data, so it refuses every call before reading or writing anything. Use `eval_pipeline.py` instead. The rest of this section is not a procedure: it explains the reports the retired script wrote earlier, and the split and metric rules that other tools share.
 
-### What it does, step by step
+### What it did before retirement
 
 1. Reads the labelled CSV and runs the dataset validator. Any validation error stops it.
 2. Refuses files under 400 rows (unless `--allow-small`) and always refuses `data/samples/smoke_test.csv`.
@@ -208,7 +323,8 @@ The current import is **64 rows (en 22, es 21, hi 21; negative 51, positive 11, 
 ```
 
 - **Mapping**: `#` 1, 2, … becomes `TWX196-001`, … (cannot collide with the pilot's `TWX-001`…`TWX-064`). Text is copied exactly. Language `English`/`Hindi`/`Spanish`/`Russian` becomes `en`/`hi`/`es`/`ru`, ignoring case and surrounding spaces. `Date` (strict `YYYY-MM-DD`, not in the future) becomes `collection_date`. A post link becomes `source_reference` as `https://x.com/i/status/<id>`. Removing the username does not make it anonymous: the link still opens the author's public post and profile, and leads back to the unredacted text, so these files must stay local and git-ignored, and `privacy_review.py` blanks `source_reference` in every working file it creates (the frozen earlier files keep it, found by `comment_id`). A missing or non-post link leaves it blank. `Posted by` is dropped.
-- **Fixed provenance**: `source_category` `Twitter/X`, `collection_method` `user-provided CSV import`, `permission_status` `granted`. `anonymized` is `no`, because nobody has checked the text for personal details yet (many comments contain @mentions).
+- **Fixed provenance**: `source_category` `Twitter/X`, `collection_method` `user-provided CSV import`. `anonymized` is `no`, because nobody has checked the text for personal details yet (many comments contain @mentions). No permission value is written. The historical batch file holds a constant `granted` from the earlier importer; no evidence supports it and it is not permission.
+- **What the text is (owner-confirmed 2026-11-18, not independently verified)**: all 196 records are one kind of comment. Each started as a real Twitter/X comment, which was then changed into a prepared version for privacy reasons before it was exported. The batch does not mix untouched originals with separately sourced comments. The export's `Comment (original text)` column, and "copied exactly" above, therefore mean the prepared text as exported, not the text of the public post. Nobody has checked this against the posts, and what was changed was not recorded. The later privacy review (`privacy_review.py`) is a second, separate step on top of it.
 - **Pending review**: every record has `review_status` `pending`, and the annotator, label and adjudication columns are empty. The source's `Sentiment` (any of the four labels) is kept only in `notes`, for example `source #12; source-provided sentiment (unverified, not an annotation): negative`. It is not an annotation. Records can only reach training through the normal two-annotator review and adjudication.
 - **Validation**: the whole file is refused, and nothing written, if a column is missing, a row has the wrong number of fields, `#` is invalid or repeats, a language, sentiment, text or date is missing or invalid, or the annotation workflow's own checks find a problem (such as duplicate text after case, spacing and Unicode normalisation).
 - **Safeguards**: the output must not already exist and must be under `data/` (not `data/samples/`). The file is published with the same atomic write, read-back and validation as `export_annotations.py`; on any failure no output or temporary file is left. Console output is counts only, with no text, usernames or links. Exit codes: 0 imported, 1 refused, 2 source unreadable.
@@ -235,7 +351,7 @@ The current import is **196 records (en 81, es 68, ru 44, hi 3; source labels ne
 
 **How training and evaluation are protected**: a pair can only cause leakage once both copies sit in one file, and every place that uses a single dataset already refuses that:
 - `validate_dataset.py` fails on duplicate text, using the same normalisation.
-- `split_dataset` and `evaluate_baseline.py` refuse data that fails validation.
+- `split_dataset` refuses data that fails validation.
 - `TfidfBaseline.train`, which `train_baseline.py` uses, refuses it too.
 - `export_annotations.py` validates what it writes.
 - In a combined annotation working file, `assess` flags both copies, which blocks their approval.
@@ -256,7 +372,8 @@ No step builds a combined dataset yet. Whatever builds one in future (a script, 
 - **Per file**: records, languages, status counts (pending, annotated, approved, single-reviewed, blocked, rejected, uncertain), **reviewed** label counts, annotator disagreements, records needing adjudication, missing explanations in `notes`, every problem type with its IDs, and records eligible or ineligible for canonical export. It reuses `assess()`/`progress()`, so the rules are exactly those of the annotation workflow.
 - **Reviewed vs unverified labels**: a label counts as reviewed only on an approved, valid record in an annotation working file. A canonical file such as the pilot has no review metadata, so its `sentiment` is listed separately as *unverified*, and none of its records are eligible. Source labels in `notes` are never read.
 - **Across files**: the duplicate candidates from `audit_cross_batch_duplicates.py`.
-- **Training readiness**: judged on exactly the records `export_annotations.py` would export (add `--include-single-reviewed` to count single-reviewed records, as the export flag does). It applies the existing safeguards unchanged: no unresolved cross-file duplicates, at least `MIN_TRAINING_ROWS` (400) records, the combined records pass the validator, `split_dataset` succeeds, and `assess_adequacy` passes. It also lists every label or language with fewer than about 200 eligible records, the number needed for 30 of them to fall in the 15% test part, and every language × label combination with no eligible record.
+- **Training readiness**: judged on exactly the records `export_annotations.py` would export, so only approved records that pass every check count (add `--include-single-reviewed` to count single-reviewed records, as the export flag does). It applies the existing safeguards unchanged: no unresolved cross-file duplicates, at least `MIN_TRAINING_ROWS` (400) records, the combined records pass the validator, `split_dataset` succeeds, and `assess_adequacy` passes. It also lists every label or language with fewer than about 200 eligible records, the number needed for 30 of them to fall in the 15% test part, and every language × label combination with no eligible record.
+- **Language scope (decision D8, [d8_v1_english_only_readiness.md](decisions/d8_v1_english_only_readiness.md))**: the default `--policy v1` judges readiness on the eligible **English** records only. Eligible records in other languages are reported as outside scope and never counted toward any minimum. `--policy multilingual` keeps the original M18 requirement for the future release: all four languages, 200 each. All thresholds are the same under both policies.
 - **Output and exit codes**: counts, IDs and problem descriptions only. 0 = ready, 1 = not ready (blockers listed), 2 = unreadable file or unexpected columns.
 
 **Current result (2026-11-16): NOT READY.**
@@ -286,7 +403,7 @@ No command approves, rejects, adjudicates or resolves duplicates. Approval stays
 
 ## Research experiments (M9–M12)
 
-Both models have been trained and compared on real data, as **research only**. The historical results are under `artifacts/experiments/` (Git-ignored, never overwritten). [experiments.md](experiments.md) explains how to reproduce them.
+Both models have been trained and compared on real data, as **research only**. The historical results are under `artifacts/experiments/` (Git-ignored, never overwritten). [experiments.md](experiments.md) records how they were produced. **The four scripts below are retired and refuse every run**; the descriptions say what they did. Use `eval_pipeline.py` for current work. No fresh independent evaluation set exists yet.
 
 - **M9** (`scripts/run_experiment_m9.py`): TF-IDF + Logistic Regression and XLM-RoBERTa (`FacebookAI/xlm-roberta-base`), trained on the 196 batch records with the project owner's single-annotator `label_1`. Both used the same seeded 70/15/15 split, so the test set has 30 records. None of these records is approved, adjudicated or privacy-reviewed.
 - **M10** (`scripts/run_error_analysis_m10.py`): paired error analysis (McNemar) of the M9 models, plus three repeated-seed runs.
@@ -303,11 +420,13 @@ The procedures, with commands, are in [annotation_workflow.md](annotation_workfl
 - `scripts/privacy_review.py`: validates a person's explicit privacy decisions and applies them to a **new** working file, with a log of hashes only. Nothing is inferred or redacted automatically.
 - `scripts/second_review.py`: a blind worksheet for a second annotator, built only from privacy-cleared records. It transfers that annotator's labels into a new file and reports agreement, without resolving disagreements.
 - `scripts/dataset_manifest.py`: review-stage counts and collection gaps (`status`), plus versioned dataset snapshots (`snapshot`, `verify`).
-- `scripts/eval_set.py`: freezes an evaluation set from canonically eligible records only, verifies it (including leakage against a training file), and evaluates predictions on it. `evaluate` requires the model's training CSV (`--train`), so leakage is always checked. It refuses to freeze while the readiness audit reports blockers, which is the case today.
+- `scripts/eval_set.py`: freezes an evaluation set from canonically eligible records only (independently verified, schema 2) and verifies it, including leakage against a training file. It refuses a whole input holding any consumed record, and refuses everything until the [consumed-record registry](decisions/consumed_registry.md) is activated. Its `evaluate` and `evaluation_report()` are retired: external predictions are never scored, because the model's training data cannot be verified. It also refuses to freeze while the readiness audit reports blockers.
 
 ## Evaluation pipeline (M14)
 
-`scripts/eval_pipeline.py` (`check`, `train [--model-type tfidf|xlmr]`, `evaluate`) connects the dataset manifest, the frozen evaluation set and both models. XLM-R is in `backend/app/models/xlm_roberta.py`, which has the same interface as `TfidfBaseline` and hash-checks every saved file. Every command refuses unless:
+**Training is temporarily blocked because consumed evaluation records cannot yet be reliably excluded. Resolve the consumed-set safeguard before training.** `train` and `train-validate` refuse before reading anything. `check`, `evaluate` and `compare` are unchanged.
+
+`scripts/eval_pipeline.py` (`check`, `train [--model-type tfidf|xlmr]`, `train-validate --candidate ...` (see "Controlled train/validation mode" below), `evaluate`, `compare`) connects the dataset manifest, the frozen evaluation set and both models. XLM-R is in `backend/app/models/xlm_roberta.py`, which has the same interface as `TfidfBaseline` and hash-checks every saved file. Every command refuses unless:
 - the dataset manifest matches its files and has no provenance problems;
 - the frozen set is canonical, unchanged and still eligible.
 
@@ -315,10 +434,166 @@ The procedures, with commands, are in [annotation_workflow.md](annotation_workfl
 
 The pipeline is tested with synthetic fixtures only. No canonical frozen set exists yet, so it refuses every real run and **no real evaluation has been performed**. Reviewing all 252 active records would still not allow a valid set: more data must be collected. The table of protected and legacy workflows, and the numbers behind that, are in section 24.
 
+### ML environment setup
+
+`requirements-ml.txt` pins the direct dependencies of both models and the evaluation pipeline to the versions in the current `.venv`.
+- **Python:** 3.14.7.
+- **PyTorch:** CPU only (`torch==2.15.0+cpu`), installed from the PyTorch CPU index named in the file. Do not install a CUDA build.
+- **Base model:** `FacebookAI/xlm-roberta-base` at revision `e73636d4f797dec63c3081bb6ed5c7b0bb3f2089`, cached in `.cache/huggingface` (about 1.1 GB). `load_base()` reads only that local cache and never downloads. Each trained model records the revision it used.
+- **Memory:** XLM-R training refuses to start with less than **5 GB of free RAM plus page file** (`MIN_MEMORY_GB` in `xlm_roberta.py`). Training runs on CPU and is slow.
+
+Fresh setup, run from `D:\Centi-v1`:
+
+Set `HF_HOME` the same way in every session that trains or loads XLM-R, or the cache will not be found.
+
+```powershell
+py -3.14 -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements-ml.txt
+$env:HF_HOME = "D:\Centi-v1\.cache\huggingface"
+# One-time base model download, only if the cache is missing (needs internet):
+.venv\Scripts\python.exe -c "from huggingface_hub import snapshot_download; snapshot_download('FacebookAI/xlm-roberta-base', revision='e73636d4f797dec63c3081bb6ed5c7b0bb3f2089', allow_patterns=['config.json','sentencepiece.bpe.model','tokenizer.json','tokenizer_config.json','model.safetensors'])"
+```
+
+## English-first evaluation preparation (M21.1)
+
+This is infrastructure only: **no real set has been frozen, no model trained on real data, nothing evaluated.** (Status when M21.1 was written. A set was later frozen and consumed.)
+
+- **Language scope.** `eval_set.py preview|freeze --language en` uses only English records. Eligibility is still `export_canonical()` unchanged (independently verified); the filter only narrows that pool. Readiness minimums (`NEEDED_PER_LABEL`, `NEEDED_PER_LANGUAGE`, held-out adequacy) are then checked for English only. Without `--language`, all four languages are required, as before.
+- **Preview before freezing.** `eval_set.py preview WORKING.csv --language en` is read-only and prints counts only: the eligible pool, and, when ready, the evaluation set and training pool by label and by language/label, with the seed (42) and the blockers.
+- **Frozen manifest.** It records `selection.languages`, the seed, and the evaluation-set and training-pool distributions. A set frozen before this change has no `languages` key and is treated as all four.
+- **Training scope (blocked; describes the code before the block).** `eval_pipeline.py train` trained only on the frozen set's languages, minus every member by ID and by normalised text, and records `training.languages`.
+- **Duplicates.** Records whose ID or normalised text is duplicated are not approved, so neither copy is ever selected. Leakage checks cover identical IDs and normalised text, not paraphrases.
+- **Metrics.** Each run has accuracy, macro precision, macro recall and macro F1 (the primary metric), plus per-class precision, recall, F1 and support, and the confusion matrix. A macro value is `null` when any class's value is undefined, never averaged over a silent 0.
+- **Warnings.** These cover a missing label ("do not compare models on this set"), labels or languages below 30 records, and empty language/label cells. They cover the set's languages only. `metrics_reliable` is false whenever there is a warning.
+- **Run record.** `evaluation.json` adds `eval_set.split_id` (folder@manifest-hash), `eval_set.languages`, `seed`, `evaluation_date`, `primary_metric` and `metrics_reliable`, alongside the existing model name, config, hashes, dataset reference, counts, metrics and limitations.
+- **Comparison.** `eval_pipeline.py compare --dataset DS.json --eval-set EVAL/manifest.json --runs RUN1 RUN2 ...` is read-only and prints JSON. It refuses runs on a different frozen set or dataset manifest, fewer than two runs, and the same run listed twice. Runs are listed in the order given, never ranked, and **no model is selected**: selection also weighs speed, size and reliability, and is a separate decision.
+
+## Controlled train/validation mode (`train-validate`)
+
+**Training is temporarily blocked because consumed evaluation records cannot yet be reliably excluded. Resolve the consumed-set safeguard before training.** This section describes how the mode worked and how `evaluate` checks its earlier runs. It is not a procedure.
+
+**No production model is selected and nothing is deployed.** The first authorised real runs, the validation comparison and the one protected evaluation of the validation-selected candidate are recorded in `logs/v1_en_baseline_run_01.md`.
+
+`eval_pipeline.py train` fits on the whole training pool, including the official validation part, and reports no validation metrics. `train-validate` fits on the official **train** part only. It uses the official **validation** part only to score and compare a fixed list of settings, and it never opens the protected **test** records.
+
+**Candidates.** Both use the same TF-IDF features from `build_pipeline()`: character n-grams 2–5 (`char_wb`), sublinear TF and the shared preprocessing. TF-IDF settings are not searched.
+
+| `--candidate` | Classifier | Fixed settings tried (`GRIDS` in `eval_pipeline.py`) |
+|---|---|---|
+| `tfidf_logreg` | `LogisticRegression(max_iter=1000, class_weight="balanced")`, the unchanged baseline | `C` = 0.25, 1.0, 4.0 |
+| `tfidf_linearsvm` | `LinearSVC(class_weight="balanced", max_iter=10000, random_state=42)` | `C` = 0.1, 0.3, 1.0 |
+
+`C=1.0` is each classifier's default setting. The grids are part of the code: no command-line option changes them, and changing them is a reviewed code change made before a run, never after looking at results.
+
+**The Linear SVM has no probabilities.** `TfidfLinearSvm.predict()` refuses; `predict_labels()` returns labels only. Its provenance records `probability_outputs: false`. Only label metrics are computed for both candidates (accuracy, precision, recall, F1, confusion matrix); no log loss, ROC AUC or calibration is reported. The SVM is not registered in the production loader (`loader.MODEL_TYPES`), so it cannot be served.
+
+**Running a job.** Not possible while training is blocked: `train-validate` refuses before reading anything, so there is no command to run.
+
+**The split membership artifact.** Membership comes from a frozen, read-only file of IDs and hashes, `data/splits/split_v1_en_01.json`, made by `scripts/split_membership.py derive`. It holds:
+- the train (764), validation (165) and test (165) `comment_id`s;
+- the seed and ratios;
+- the hashes of the canonical CSV, the dataset manifest, the frozen manifest and `eval_set.csv`;
+- a schema version, an artifact ID, a timestamp, and a SHA-256 of its own content.
+
+It holds no text, labels or personal information. `derive` is the only code that reads protected labels. It ran once, under the owner's authorisation (see `logs/v1_en_split_membership_01.md`). It reproduced the existing split and created no new one: it recomputed `split_dataset()` on both the canonical CSV and the working file's eligible pool, and required both results to agree and the test part to equal the frozen members exactly. `split_membership.py verify FILE` re-checks the trusted file hash, the schema, the integrity hash and the pinned hashes without reading any dataset row.
+
+**Trusted artifacts only.** `split_membership.TRUSTED` pins, in reviewed source code, the file SHA-256 of every accepted artifact and its artifact ID (today only `split_v1_en_01`, `69045dc2…6cf5`). `load()` hashes the file's bytes and refuses any unpinned hash *before parsing*, then parses those same bytes. An edited artifact, even one whose content hash was recomputed, or a regenerated one has a different file hash and is refused. Accepting a new artifact is a reviewed code change.
+
+**How the official split is enforced.** Before anything is fitted, the run refuses (exit 1, nothing written) unless all of these hold:
+- the artifact's file hash is pinned in `split_membership.TRUSTED`, it passes its schema check, has no extra fields, and its content hash matches;
+- the canonical CSV, the dataset manifest and the frozen manifest have the SHA-256 values the artifact pins. These are hashed only: the frozen manifest, which holds member labels, is never parsed, and `eval_set.csv` is neither opened nor hashed;
+- the dataset manifest pins this frozen manifest and this canonical CSV, and reports no provenance problems;
+- every canonical record is in exactly one part, and the loaded train and validation IDs equal the artifact's;
+- train, validation and test share no `comment_id`, and train and validation share no normalised text. Disjointness by normalised text from the protected texts was checked at derivation time; the pinned canonical hash keeps it true.
+
+There is no fallback split: any mismatch refuses.
+
+**Bounded comparison.** Each setting is fitted on the train part, then scored on the validation part. The run keeps the setting with the highest validation macro F1; on a tie, the earliest setting in the grid wins. Every attempt is recorded with:
+- its validation metrics: overall, mixed class and per language;
+- separately, a labelled *training diagnostic* (accuracy and macro F1 on the records the model was fitted on), which is not validation performance.
+
+The validation part is never fitted on. Validation metrics are optimistic, because the same records chose the setting, and they are not a protected test result.
+
+**Provenance.** `training_provenance.json` sits next to `model.joblib` and `metadata.json` in the output folder. Its format, `centi-training-run/1` with `mode: "train-validate"`, is the same format `train` writes, so the separately authorised `evaluate` and the production loader's provenance check accept it unchanged. It holds:
+- `run_id`, `created_utc` and `command`;
+- `model`: candidate and name, the full vectorizer and classifier settings, the chosen setting, `probability_outputs`, `model_sha256` (hash of `model.joblib`), and `vectorizer_fingerprint_sha256` (hash of the fitted vectorizer's settings, vocabulary and IDF weights, which live inside `model.joblib`);
+- `dataset`: the manifest hash, the canonical CSV path and hash, the working-file hash as the manifest pins it, and every pinned file with its hash;
+- `eval_set`: identity metadata only, taken from the artifact. The frozen manifest is hashed, not parsed;
+- `split`: the artifact's ID, `membership_artifact` (path, file SHA-256, artifact ID, schema version, content SHA-256), seed, ratios, languages, counts and the checks it passed;
+- `training` and `validation`: rows, IDs, normalised-text hashes, label and language counts;
+- `protected_test`: split ID and count only, plus six flags that must be `false`: `eval_set_csv_opened`, `eval_manifest_parsed`, `protected_text_loaded`, `protected_labels_loaded`, `test_rows_given_to_any_model` and `test_metrics_computed`;
+- `search`: the grid, every attempt, the chosen index and the rule;
+- `validation_metrics`, `environment` (Python, OS, CPU, RAM, package versions), `metric_limitations`, `data_use_notice` (not validated) and `not_performed`.
+
+Before the output folder is published, the record is validated against the saved files. That reloads the model and checks its hash, the vectorizer fingerprint, the counts, that the parts don't overlap, the protected-test flags and the grid. If any check fails, nothing is written.
+
+**`official_split()` is retired.** It refuses before reading, because every record of the split is consumed.
+
+**Protected test isolation (as it was before retirement).** `official_split()` reads the canonical CSV with `split_membership.load_rows()`, which decodes the file into one buffer and then finds records by index scanning (RFC 4180 quoting). For each record only the `comment_id` is extracted. A protected record is skipped by moving the index past it: its text and label are never extracted as field values, stored, validated, hashed or returned. Only kept records are parsed by `csv.reader`. *Limit:* the protected rows' raw characters are in that file buffer, as with any reader of a shared file; the scanner passes over them to find quotes and line ends. The working file is not read. No test metric is computed, and nothing is tuned or selected on test data. Before retirement, tests (`backend/tests/test_train_validate.py` and `backend/tests/test_split_membership.py`, synthetic fixtures only) checked that:
+- the vectorizer and classifier see exactly the train part, and scoring sees only the train and validation parts;
+- the only frame built from the canonical CSV holds train and validation IDs;
+- `eval_set.csv` is never opened or hashed, and the frozen manifest is hashed but never parsed;
+- `split_dataset()`, `pandas.read_csv`, `eval_set.verify()`, `eligible_pool()`, the working-file loader and `evaluation_report()` are never called.
+
+*Limitation.* Disjointness from protected texts by normalised text is checked at derivation and again by `evaluate` (for both the training and validation parts of a `train-validate` run), not inside `train-validate`.
+
+**Protected evaluation boundary.** `evaluate` on a `train-validate` run additionally refuses unless no validation ID or normalised text is a frozen member, the saved provenance re-validates against the model, and the run's split artifact is trusted, unchanged and its test part equals the frozen members exactly.
+- *Blocked:* new `train-validate` runs.
+- *Permitted (each run authorised):* side-by-side reading of existing validation metrics, and one protected evaluation of a candidate selected on validation results.
+- *Not permitted:* choosing a model, threshold or setting from test results, retraining after seeing them, or declaring a production model or deploying one. Each of these needs its own authorisation.
+
+**The protected set `eval_v1_en_01` is consumed** (one evaluation of `tfidf_logreg`, 2026-11-21). It is never used again for tuning, selection, calibration or comparisons. The owner target is **validation accuracy ≥ 0.90** ([v1_en_acceptance_target.md](decisions/v1_en_acceptance_target.md)); a validation result is a development result, and confirming one independently needs a fresh evaluation set.
+
+### Validation-only improvement tools
+
+**Training is temporarily blocked because consumed evaluation records cannot yet be reliably excluded. Resolve the consumed-set safeguard before training.** `run_xlmr_train_validate.py`, the `experiments` and `calibrate` modes below, and `run_experiment_xlmr_470.py train` refuse before reading anything. `analyse`, `verify_backend_inference.py` and `run_experiment_xlmr_470.py check` are retired and refuse before reading: their records are consumed.
+
+Historical description (none of these tools runs now). All read the official train and validation parts through `official_split()` (protected rows dropped by ID), refuse an existing output folder, and write IDs, labels, scores and aggregates only.
+- `scripts/run_xlmr_train_validate.py` (**blocked**): XLM-R with `xlm_roberta.CONFIG` unchanged; epoch chosen on validation macro F1. Writes `model/`, `run_record.json`, `predictions_validation.csv`. No `training_provenance.json`, so `evaluate` refuses it and the loader treats it as research-only.
+- `scripts/v1_en_improvement.py`, `experiments` mode (**blocked**): the fixed, pre-registered TF-IDF set (`EXPERIMENTS`; see `logs/v1_en_improvement_run_01.md`). No models are saved.
+- `v1_en_improvement.py` analyse (**retired**) was an error analysis of `predictions_validation.csv` files by confusion pair and heuristic category (negation, contrast, length, emoji, irony markers). Categories are proxies; they never judge a human label.
+- `scripts/v1_en_improvement.py`, `calibrate` mode (**blocked**): probability reliability of a saved `tfidf_logreg` (log loss, Brier, ECE, reliability table, confidence bands). Temperature scaling is fitted on 5-fold out-of-fold train probabilities; a sigmoid `CalibratedClassifierCV` is fitted on train. Both are scored on validation; the original model is not changed.
+- `verify_backend_inference.py` (**retired**) was a technical check of loading, provenance, the prediction contract, invalid input, repeatability, latency, memory and `/api/classify` (invented fixture rows only). It registers nothing.
+
+## Annotation eligibility and schema 2
+
+Decision: [permission_workflow_removal.md](decisions/permission_workflow_removal.md) (2026-11-22). The earlier per-record gate is described in the [superseded decision](decisions/permission_owner_accepted_risk.md).
+
+- **Schema.** `centi-annotation/2` is exactly the 17 columns of `ANNOTATION_COLUMNS`. `assess()` refuses any other column.
+- **Eligibility.** A record is eligible when it is independently verified: `approved` by two independent annotators and passing every `assess()` check (privacy, provenance, duplicates, adjudication). `export_canonical()` is the single selection point for export, readiness, freeze and training. `independent_review.py promote` therefore makes the records it promotes eligible.
+- **Disclosure.** `DATA_USE_NOTICE` is printed or recorded by export, readiness, manifests, freeze, train, evaluate and compare, and by every classification output (API, page, CSV column, `classify_csv.py` summary). For project data collected so far: *permission not obtained; used under the project owner's accepted risk for non-commercial education*. It is kept apart from `warnings`, so it does not change `metrics_reliable`, and nothing validates or branches on it.
+- **Withdrawal.** Set `review_status` to `rejected` in a new numbered copy.
+
+| Historical input | What the active tools do |
+|---|---|
+| Schema 1 annotation file | Read only by the duplicate screens (audit and fresh-batch references), the provenance trace and worksheet `compare`. Every other annotation tool refuses it |
+| Format 1 dataset manifest | Not usable. Once the registry is activated, `verify` gives an integrity check of its listed files only, and `snapshot --previous` accepts it only if it holds no consumed record. `official_split()` is retired |
+| Format 1 frozen set | `verify`, `evaluate`, `train`, `check` and `compare` refuse it |
+| Consumed record | Refuses the whole input at preparation, export, readiness, snapshot, freeze, verify, evaluate and compare, by ID, exact text or normalized text. All of these refuse while the [consumed-record registry](decisions/consumed_registry.md) is not activated |
+
+## Fresh-evaluation tooling (P11, P12; written and tested on synthetic data only, 2026-11-23)
+
+None of these has been run on real data or a real model. The scoring route that will use them is a **proposed** design, not built: [v1_en_scoring_route_design.md](evaluation/v1_en_scoring_route_design.md).
+
+- **Registry builder (`scripts/build_consumed_registry.py`).** The one-time, local-only Phase 2 builder of the consumed-record registry. The owner runs it outside any AI session; building and activating are not yet authorised. It reads only `comment_id` and `text` from each listed source, and only `original_text_sha256` from `privacy_review.py` redaction logs. It refuses `eval_set.csv`, files or columns named like a split, missing columns, empty IDs or text, and a record count or SHA-256 that differs from the expected one. It writes a new `consumed_registry_v<N>.json` whose bytes are exactly `consumed_registry.canonical_bytes()` and which the guard's own parser accepts. It never overwrites a file, never creates the folder and never edits `PINS`. It prints only counts and the file's SHA-256. The same inputs, date and decision name give a byte-identical file. Usage: `python scripts/build_consumed_registry.py --version 1 --date YYYY-MM-DD --decision NAME --source NAME PATH RECORDS [SHA256] [--source ...] [--redaction-log LOG.csv ...] --output data/consumed/consumed_registry_v1.json`.
+- **Pre-registered evaluation metrics (`backend/app/services/evaluation.py`).** New functions for the future pre-registered evaluation path; `compute_metrics` and the train-validate output are unchanged.
+  - `preregistered_rule_verdicts` checks W1 (accuracy ≥ 0.90), W2 (recall ≥ 0.85 for every class) and W3 (mixed recall ≥ 0.85 and mixed precision ≥ 0.80) on point estimates. It names every missed rule, and an undefined value counts as a miss. W5 is measured separately.
+  - `wilson_intervals` gives Wilson 95% intervals for accuracy and per-class recall and precision. They are descriptive only.
+  - `calibration_metrics` gives ECE (10 equal-width bins of the top-class score, `[i/10, (i+1)/10)` with 1.0 in the last bin), multiclass log loss, multiclass Brier and the reliability table, which also serves as accuracy by confidence band. These are descriptive only: scores are uncalibrated model scores, with no calibrator or threshold. Input must be n × 4 in the order positive, negative, neutral, mixed, with each row summing to 1.
+  - `per_source_counts` gives record counts per `source_decision_record_id`, and per source and label.
+- **W5 CPU benchmark (`scripts/benchmark_w5.py`).** Measures one saved model against the W5 limits: single-comment p95 ≤ 500 ms, 1,000-comment batch ≤ 300 s, load ≤ 60 s, peak memory ≤ 2.5 GB, model files ≤ 1.5 GB (1 GB = 10^9 bytes).
+  - It does 3 runs, CPU only, each in a fresh process, and loads the model through `loader.load_model` (`--research` for a checkpoint without production provenance).
+  - Input is synthetic English text cut to exactly 128 tokens with the model's own tokenizer (TF-IDF: 128 words). It reads no project data, and the report holds only a hash of the input.
+  - For every measure it reports each run, the median and the worst run, each with pass or fail. There is no overall verdict, because the pre-registration file decides which statistic counts.
+  - It refuses an existing output file, a missing or invalid model folder, any path under `data/`, and output inside the model folder.
+  - Usage: `python scripts/benchmark_w5.py --model-type xlmr --model-dir DIR --output OUT.json [--research]`.
+
 ## Limitations
 
-- **No model is ready for production.** The only real-data models are the M9–M11 research models above. They were trained on 196 single-annotator, non-approved records and tested on 30, so their figures are indicative only. The 16-row smoke file must not be used for training.
-- `train_baseline.py` still trains on the whole file, and `evaluate_baseline.py` uses its own split. Neither is connected to the frozen evaluation set. Use `eval_pipeline.py` for frozen-set evaluations.
+- **The consumed-record guard covers this repository's workflows only.** Direct scikit-learn, PyTorch, pandas or metric calls cannot be controlled, and training provenance cannot reveal records it omits.
+
+- **No production model is installed or selected.** `backend/trained_models/` is empty. The TF-IDF candidate `tfidf_logreg_tv_v1_en_01` loads as `ready` (valid production provenance) but its validation accuracy of 0.8303 misses the 0.90 validation-accuracy target; separately, its one protected-test evaluation scored 0.8364, and that test set is now consumed. The XLM-R candidate `xlmr_tv_v1_en_01` (epoch 8) has no production provenance, so it loads only as `research_only`; its validation accuracy of 0.9152 meets the 0.90 target but is optimistic, because the same validation set selected epoch 8. Neither is installed. The M9–M11 research models above are older research-only models. They were trained on 196 single-annotator, non-approved records and tested on 30, so their figures are indicative only. The 16-row smoke file must not be used for training.
+- `train_baseline.py` is blocked; it trained on the whole file and was not connected to the frozen evaluation set. `evaluate_baseline.py` is retired and refuses to run. Use `eval_pipeline.py` for frozen-set evaluations.
 - The leakage check finds identical texts only (ignoring case, spacing and Unicode form), not near-duplicates or paraphrases.
 - No production settings have been chosen. M11 compared a few TF-IDF settings on the validation part as research only.
 - Saved models use joblib (pickle). Load them only from trusted local folders. A SHA-256 hash and a scikit-learn version check reject modified or incompatible files.

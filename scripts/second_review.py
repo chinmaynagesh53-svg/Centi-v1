@@ -4,7 +4,7 @@ Usage:
     # 1. Create a blind worksheet for annotator 2 from the privacy-reviewed file
     #    (never overwrites; must be under data/; see docs/annotation_workflow.md, section 20)
     python scripts/second_review.py create data/annotations/worksheets/second_review_01.csv \
-        data/annotations/working/review_03_privacy.csv
+        data/annotations/working/review_03_privacy.csv [--language en]
 
     # 2. Copy annotator 2's decisions into a NEW working file. Dry run unless --write is given.
     python scripts/second_review.py transfer data/annotations/worksheets/second_review_01.csv \
@@ -20,6 +20,7 @@ hold source labels and annotator 1's notes) and every status column are left out
 records, records that already have a second review, and records whose privacy review has not
 been applied (anonymized not yes/not_needed) are left out, so a second person never receives
 unreviewed text. Run privacy_review.py first and build the worksheet from its output.
+`--language` keeps only that language's eligible records (default: every language).
 
 `transfer` refuses everything unless every worksheet row is complete, matches its working
 record exactly once (same text and language), and SECOND_ID differs from every row's
@@ -43,19 +44,22 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))  # make `backend` and `scripts` importable
 
 from backend.app.services.annotation import (  # noqa: E402
-    ANNOTATION_COLUMNS, EXPLANATION_MARKER, REJECTED, assess, has_explanation,
+    ANNOTATION_SCHEMA_3, EXPLANATION_MARKER, PRIVACY_CLEARED_VALUES, REJECTED, assess, bad_schema3_notes,
+    has_explanation, require_schema3_notes, schema_of,
 )
 from scripts.check_provenance import ORIGIN  # noqa: E402
+from scripts.consumed_registry import guarded_cli, load_checked  # noqa: E402
 from scripts.export_annotations import location_problem, publish_csv  # noqa: E402
-from scripts.validate_dataset import SENTIMENT_LABELS, DatasetReadError, load_dataset  # noqa: E402
+from scripts.validate_dataset import SENTIMENT_LABELS, SUPPORTED_LANGUAGES, DatasetReadError  # noqa: E402
 
 SHEET_COLUMNS = ["source_file", "comment_id", "language", "text", "my_label", "uncertain", "review_notes"]
-PRIVACY_CLEARED = ["yes", "not_needed"]
+PRIVACY_CLEARED = PRIVACY_CLEARED_VALUES
 
 
 def _working(df: pd.DataFrame) -> pd.DataFrame:
-    if sorted(df.columns) != sorted(ANNOTATION_COLUMNS):
-        raise DatasetReadError("the working file must have the annotation template's columns")
+    if schema_of(df.columns) is None:  # schema 2 or 3, never silently reduced
+        raise DatasetReadError("the working file must have the annotation template's columns (schema 2 or 3)")
+    require_schema3_notes(df)  # a Schema3NotesError is a DatasetReadError
     return df
 
 
@@ -64,11 +68,15 @@ def privacy_cleared(work: pd.DataFrame) -> pd.Series:
     return work["anonymized"].str.strip().isin(PRIVACY_CLEARED)
 
 
-def build_sheet(work: pd.DataFrame) -> pd.DataFrame:
+def in_language(work: pd.DataFrame, language: str | None) -> pd.Series:
+    return work["language"].str.strip() == language if language else pd.Series(True, index=work.index)
+
+
+def build_sheet(work: pd.DataFrame, language: str | None = None) -> pd.DataFrame:
     """Non-rejected, privacy-cleared records without a second review; nothing that could bias annotator 2."""
     work = _working(work)
     todo = (work["review_status"].str.strip() != REJECTED) & (work["label_2"].str.strip() == "") \
-        & (work["annotator_2"].str.strip() == "") & privacy_cleared(work)
+        & (work["annotator_2"].str.strip() == "") & privacy_cleared(work) & in_language(work, language)
     rows = work[todo]
     return pd.DataFrame({
         "source_file": rows["notes"].str.extract(ORIGIN, expand=False).fillna(""),
@@ -91,6 +99,9 @@ def transfer(sheet: pd.DataFrame, work: pd.DataFrame, annotator: str, sheet_name
     o.index = sheet.index
     mine, unsure = sheet["my_label"], sheet["uncertain"]
     first = o["annotator_1"].fillna("").str.strip().str.casefold()
+    note = pd.Series([f"second review from {sheet_name}" + (f": {n}" if n.strip() else "")
+                      for n in sheet["review_notes"]], index=sheet.index)
+    schema3 = schema_of(work.columns) == ANNOTATION_SCHEMA_3
     refusals = []
     for problem, mask in (
         ("appears more than once in the worksheet", sid.duplicated(keep=False)),
@@ -113,6 +124,8 @@ def transfer(sheet: pd.DataFrame, work: pd.DataFrame, annotator: str, sheet_name
         ("uncertain=yes must leave my_label empty", (unsure == "yes") & (mine != "")),
         (f"review_notes contain '{EXPLANATION_MARKER}' (only the adjudicator adds that)",
          sheet["review_notes"].str.contains(EXPLANATION_MARKER, case=False, regex=False)),
+        ("schema 3: review_notes would break the notes rule (no '|' and no 'source' in review_notes)",
+         bad_schema3_notes(note) if schema3 else pd.Series(False, index=sheet.index)),
     ):
         if mask.any():
             refusals.append(f"{problem}: {int(mask.sum())} row(s), e.g. {sid[mask].tolist()[:10]}")
@@ -125,11 +138,10 @@ def transfer(sheet: pd.DataFrame, work: pd.DataFrame, annotator: str, sheet_name
     out.loc[rows, "label_2"] = mine.to_numpy()
     out.loc[rows, "uncertain"] = [("yes" if u == "yes" else prev) for u, prev in
                                   zip(unsure, out.loc[rows, "uncertain"])]
-    note = [f"second review from {sheet_name}" + (f": {n}" if n.strip() else "") for n in sheet["review_notes"]]
     out.loc[rows, "notes"] = [f"{prev} | {n}" if prev else n for prev, n in zip(out.loc[rows, "notes"], note)]
     if (has_explanation(out["notes"]) & ~has_explanation(work["notes"])).any():
         raise ValueError("internal error: transfer notes would count as an adjudication explanation")
-    changed = [c for c in ANNOTATION_COLUMNS if not out[c].equals(work[c])]
+    changed = [c for c in work.columns if not out[c].equals(work[c])]
     if not set(changed) <= {"annotator_2", "label_2", "uncertain", "notes"}:
         raise ValueError(f"internal error: transfer would change {changed}")
     if (assess(out)[0]["approved"] & ~assess(work)[0]["approved"]).any():
@@ -166,6 +178,7 @@ def compare(work: pd.DataFrame) -> dict:
     }
 
 
+@guarded_cli
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
@@ -175,11 +188,14 @@ def main(argv: list[str] | None = None) -> int:
                         help="create: WORKSHEET WORKING; transfer: WORKSHEET WORKING; compare: WORKING")
     parser.add_argument("--annotator", help="transfer: the second annotator's ID (required)")
     parser.add_argument("--write", type=Path, metavar="OUTPUT", help="transfer: create this new working file")
+    parser.add_argument("--language", choices=SUPPORTED_LANGUAGES, help="create: only this language's records")
     args = parser.parse_args(argv)
     if len(args.files) != (1 if args.mode == "compare" else 2):
         parser.error("compare takes WORKING; create and transfer take WORKSHEET WORKING")
     if args.mode != "transfer" and (args.annotator is not None or args.write):
         parser.error("--annotator and --write only apply to transfer")
+    if args.mode != "create" and args.language:
+        parser.error("--language only applies to create")
     for target in [args.files[0]] if args.mode == "create" else [args.write] if args.write else []:
         if target.exists():
             print(f"ERROR: already exists, nothing written: {target}", file=sys.stderr)
@@ -189,16 +205,17 @@ def main(argv: list[str] | None = None) -> int:
             return 1
     try:
         if args.mode == "compare":
-            result = compare(load_dataset(args.files[0]))
+            result = compare(load_checked(args.files[0]))
         elif args.mode == "create":
-            work = _working(load_dataset(args.files[1]))
-            sheet = build_sheet(work)
-            withheld = int(((work["review_status"].str.strip() != REJECTED) & ~privacy_cleared(work)).sum())
+            work = _working(load_checked(args.files[1]))
+            sheet = build_sheet(work, args.language)
+            withheld = int(((work["review_status"].str.strip() != REJECTED) & ~privacy_cleared(work)
+                            & in_language(work, args.language)).sum())
         else:
             if not (args.annotator or "").strip():
                 print("ERROR: --annotator is required (the second annotator's own ID; never guessed)", file=sys.stderr)
                 return 1
-            refusals, out = transfer(load_dataset(args.files[0]), load_dataset(args.files[1]),
+            refusals, out = transfer(load_checked(args.files[0]), load_checked(args.files[1]),
                                      args.annotator, args.files[0].name)
     except DatasetReadError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
@@ -227,7 +244,7 @@ def main(argv: list[str] | None = None) -> int:
         for r in refusals:
             print(f"  - {r}", file=sys.stderr)
         return 1
-    added = out["annotator_2"].str.strip() != load_dataset(args.files[1])["annotator_2"].str.strip()
+    added = out["annotator_2"].str.strip() != load_checked(args.files[1])["annotator_2"].str.strip()
     print(f"Rows that pass every check: {int(added.sum())}; nothing approved or adjudicated.")
     if not args.write:
         print("DRY RUN: nothing written. Add --write OUTPUT to create the new working file.")

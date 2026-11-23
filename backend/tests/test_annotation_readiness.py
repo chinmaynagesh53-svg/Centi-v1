@@ -10,10 +10,27 @@ import pandas as pd
 
 from backend.tests.synthetic_data import training_frame
 from backend.tests.test_annotation import frame, record
+from backend.app.services.evaluation import MIN_EVAL_PER_LABEL, MIN_EVAL_PER_LANGUAGE
+from backend.tests.registry_sandbox import sandbox
 from scripts import annotation_readiness as audit
-from scripts.validate_dataset import REQUIRED_COLUMNS
+from scripts.validate_dataset import MIN_TRAINING_ROWS, REQUIRED_COLUMNS
 
 SOURCE_NOTE = "source #1; source-provided sentiment (unverified, not an annotation): positive"
+
+
+def setUpModule():
+    unittest.enterModuleContext(sandbox())
+
+
+def approved(canonical):
+    """Double-reviewed, approved annotation records carrying a canonical frame's labels."""
+    return [record(i, comment_id=r.comment_id, text=r.text, language=r.language, label_1=r.sentiment,
+                   label_2=r.sentiment, adjudicated_label=r.sentiment) for i, r in enumerate(canonical.itertuples())]
+
+
+def english(per_label):
+    df = training_frame(repeats=per_label)
+    return df[df["language"] == "en"]
 
 
 def pending(i, **kw):
@@ -33,9 +50,9 @@ class ReadinessAuditTests(unittest.TestCase):
         df.to_csv(path, index=False, encoding="utf-8")
         return path
 
-    def report(self, *frames, single=False):
+    def report(self, *frames, single=False, policy="v1"):
         paths = [self.write(f"f{n}.csv", df) for n, df in enumerate(frames)]
-        return audit.build_report(paths, single)
+        return audit.build_report(paths, single, policy)
 
     def run_main(self, *paths):
         out = io.StringIO()
@@ -95,8 +112,12 @@ class ReadinessAuditTests(unittest.TestCase):
         langs = self.report(df)["files"]["f0.csv"]["language"]
         self.assertEqual({lg: v["collected"] for lg, v in langs.items()},
                          {"en": 1, "hi": 1, "es": 2, "ru": 0, "missing_or_unsupported": 0})
-        hi = [b for b in self.report(df)["training"]["blockers"] if b.startswith("language 'hi'")]
+        hi = [b for b in self.report(df, policy="multilingual")["training"]["blockers"]
+              if b.startswith("language 'hi'")]
         self.assertIn("even full approval is insufficient for meaningful 'hi' evaluation", hi[0])
+        v1 = self.report(df)["training"]["blockers"]  # English-only V1: other languages never block
+        self.assertFalse([b for b in v1 if b.startswith(("language 'hi'", "language 'es'", "language 'ru'"))])
+        self.assertTrue(any(b.startswith("language 'en': 0 eligible") for b in v1))
 
     def test_no_text_printed_and_inputs_unchanged(self):
         canonical = pd.DataFrame([("P-1", "Synthetic secret pilot words", "en", "negative")], columns=REQUIRED_COLUMNS)
@@ -106,23 +127,77 @@ class ReadinessAuditTests(unittest.TestCase):
         code, out = self.run_main(*paths)
         self.assertEqual(code, 1)
         self.assertIn("RESULT: NOT READY", out)
+        self.assertIn("Policy: v1 (languages required: en)", out)  # the default
         for text in ("Synthetic comment number", "Synthetic secret pilot words", "source #1"):
             self.assertNotIn(text, out)
         self.assertEqual([p.read_bytes() for p in paths], before)
         self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["batch.csv", "pilot.csv"])
 
     def test_ready_only_with_enough_approved_records(self):
-        rows = [record(i, comment_id=r.comment_id, text=r.text, language=r.language, label_1=r.sentiment,
-                       label_2=r.sentiment, adjudicated_label=r.sentiment)
-                for i, r in enumerate(training_frame(repeats=60).itertuples())]
+        rows = approved(training_frame(repeats=60))
         path = self.write("big.csv", frame(*rows))
-        code, out = self.run_main(path)
+        code, out = self.run_main(path, "--policy", "multilingual")
         self.assertEqual(code, 0, out)
         self.assertIn("RESULT: READY", out)
         # The same records, single-reviewed, stay ineligible unless explicitly included.
         single = frame(*[dict(r, annotator_2="", label_2="", review_status="approved_single_review") for r in rows])
-        self.assertEqual(self.report(single)["training"]["eligible_records"], 0)
-        self.assertTrue(self.report(single, single=True)["training"]["ready"])
+        self.assertEqual(self.report(single, policy="multilingual")["training"]["eligible_records"], 0)
+        self.assertTrue(self.report(single, single=True, policy="multilingual")["training"]["ready"])
+
+    # --- Decision D8: English-only V1 readiness; the multilingual policy is kept for the future release ---
+
+    def test_thresholds_unchanged(self):
+        self.assertEqual((MIN_TRAINING_ROWS, audit.NEEDED_PER_LABEL, audit.NEEDED_PER_LANGUAGE), (400, 200, 200))
+        self.assertEqual((MIN_EVAL_PER_LABEL, MIN_EVAL_PER_LANGUAGE), (30, 30))
+        self.assertEqual(audit.POLICIES, {"v1": ["en"], "multilingual": ["en", "hi", "es", "ru"]})
+
+    def test_v1_ready_without_other_languages_but_multilingual_still_needs_all_four(self):
+        rows = approved(english(200))
+        v1 = self.report(frame(*rows))["training"]
+        self.assertTrue(v1["ready"], v1["blockers"])
+        self.assertEqual((v1["eligible_records"], v1["eligible_outside_scope"]), (800, {}))
+        multi = self.report(frame(*rows), policy="multilingual")["training"]
+        self.assertFalse(multi["ready"])
+        self.assertEqual({b.split(":")[0] for b in multi["blockers"] if b.startswith("language")},
+                         {"language 'hi'", "language 'es'", "language 'ru'"})
+
+    def test_non_english_records_cannot_inflate_english_counts(self):
+        # 150 English + 50 Spanish per label: 200 per label only if Spanish were (wrongly) counted.
+        df = training_frame(repeats=150)
+        df = pd.concat([df[df["language"] == "en"],
+                        df[(df["language"] == "es") & (df["comment_id"].str.rsplit("_", n=1).str[1].astype(int) < 50)]])
+        rows = approved(df)
+        v1 = self.report(frame(*rows))["training"]
+        self.assertFalse(v1["ready"])
+        self.assertEqual((v1["eligible_records"], v1["eligible_outside_scope"]), (600, {"es": 200}))
+        for lb in ("positive", "negative", "neutral", "mixed"):
+            self.assertTrue(any(b.startswith(f"label '{lb}': 150 eligible") for b in v1["blockers"]), lb)
+        self.assertTrue(any(b.startswith("held-out data too small: validation has") for b in v1["blockers"]))
+        multi = self.report(frame(*rows), policy="multilingual")["training"]
+        self.assertFalse(any(b.startswith("label") for b in multi["blockers"]))  # Spanish counts only here
+
+    def test_v1_still_requires_200_english_and_400_overall(self):
+        rows = approved(english(40))
+        blockers = self.report(frame(*rows))["training"]["blockers"]
+        self.assertIn("only 160 eligible record(s) (< 400 minimum for a real experiment)", blockers)
+        self.assertTrue(any(b.startswith("language 'en': 160 eligible (need about 200") for b in blockers))
+        self.assertTrue(any(b.startswith("held-out data too small: test has") for b in blockers))
+
+    def test_v1_requires_200_for_each_label(self):
+        pool = english(200).reset_index(drop=True)
+        self.assertTrue(audit.training_readiness(pool, {"en": 800}, [], audit.POLICIES["v1"])["ready"])
+        for lb in ("positive", "negative", "neutral", "mixed"):
+            with self.subTest(lb):
+                short = pool.drop(pool.index[pool["sentiment"] == lb][:1]).reset_index(drop=True)
+                r = audit.training_readiness(short, {"en": 799}, [], audit.POLICIES["v1"])
+                self.assertFalse(r["ready"])
+                self.assertTrue(any(b.startswith(f"label '{lb}': 199 eligible") for b in r["blockers"]))
+
+    def test_v1_excludes_single_reviewed_records(self):
+        rows = [dict(r, annotator_2="", label_2="", review_status="approved_single_review")
+                for r in approved(english(200))]
+        self.assertEqual(self.report(frame(*rows))["training"]["eligible_records"], 0)
+        self.assertTrue(self.report(frame(*rows), single=True)["training"]["ready"])  # only when explicitly asked
 
     def test_bad_input_exit_2(self):
         ragged = self.dir / "ragged.csv"

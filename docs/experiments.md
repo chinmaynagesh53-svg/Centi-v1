@@ -1,26 +1,31 @@
-# Research experiments M9–M11: how to reproduce them
+# Research experiments M9–M11: retired
+
+**These experiments and their M12 artifact check are retired. Do not try to reproduce them: all four scripts
+refuse every run before reading data or writing output.** For current work use `scripts/eval_pipeline.py`, as
+described in [annotation_workflow.md](annotation_workflow.md). No fresh independent evaluation set exists yet, so
+no independent evaluation is possible. The rest of this page records how the historical experiments worked.
 
 M9, M10 and M11 are **immutable historical baselines**:
 - `artifacts/experiments/m9_single_review_196/`
 - `artifacts/experiments/m10_error_analysis/`
 - `artifacts/experiments/m11_tfidf_investigation/`
 
-Every experiment script refuses to write into these folders, even to add a new file. It also refuses to
-overwrite any existing output file. To reproduce an experiment, always write to a **new** folder.
+Before retirement, every experiment script refused to write into these folders, even to add a new file. It
+also refused to overwrite any existing output file.
 
 All outputs stay under `artifacts/`, which git ignores. They contain IDs and aggregate numbers only, but the
 trained models hold fragments of real comments, so keep them local.
 
-## Scripts and what each one needs
+## What each script needed before retirement
 
-| Step | Script | Reads | Trains | Time (4-thread CPU) |
+| Step | Script | Read | Trained | Time (4-thread CPU) |
 |---|---|---|---|---|
-| M9 | `scripts/run_experiment_m9.py {tfidf,xlmr,report} OUT` | source CSVs | TF-IDF, then XLM-R | about 25 min |
-| M10 | `scripts/run_error_analysis_m10.py {seeds,report} OUT` | historical M9 | 3 × (TF-IDF + XLM-R) in `seeds` | about 70 min |
-| M11 | `scripts/run_tfidf_investigation_m11.py OUT` | historical M9 and M10 | TF-IDF only | about 2 min |
-| M12 check | `scripts/check_model_artifacts.py OUT` | historical M9, M10 and M11 | nothing | a few min |
+| M9 | `scripts/run_experiment_m9.py` | source CSVs | TF-IDF, then XLM-R | about 25 min |
+| M10 | `scripts/run_error_analysis_m10.py` | historical M9 | 3 × (TF-IDF + XLM-R) in `seeds` | about 70 min |
+| M11 | `scripts/run_tfidf_investigation_m11.py` | historical M9 and M10 | TF-IDF only | about 2 min |
+| M12 check | `scripts/check_model_artifacts.py` | historical M9, M10 and M11 | nothing | a few min |
 
-Prerequisites:
+Historical prerequisites (not setup instructions):
 - `.venv` with the pinned packages: Python 3.14, scikit-learn 1.9.1, torch 2.15 (CPU) and transformers 5.23.
 - Unchanged source files: `data/annotations/twitter_x_196_batch.csv` and the frozen
   `data/annotations/working/review_01_duplicates_resolved.csv` (never edited; see
@@ -42,37 +47,13 @@ Prerequisites:
 - At least 5 GB of free RAM plus page file before XLM-R training. Otherwise M9 records `not_trained` and stops.
 - About 1.1 GB of disk per XLM-R run.
 
-Order matters:
-- M9's stages must run `tfidf`, then `xlmr`, then `report`. Each stage reads the split manifest the first one
+Historical order:
+- M9's stages ran `tfidf`, then `xlmr`, then `report`. Each stage read the split manifest the first one
   wrote.
-- M10 and M11 analyse the **historical** M9 and M10 folders. That is what the recorded results were computed
-  from, so they cannot be pointed at a reproduced M9.
+- M10 and M11 analysed the **historical** M9 and M10 folders. That is what the recorded results were computed
+  from, so they could not be pointed at a reproduced M9.
 
-## Command sequence
-
-Run from `D:\Centi-v1` in Git Bash. `R` is a new folder; pick a fresh name each time.
-
-```bash
-export HF_HOME="D:\\Centi-v1\\.cache\\huggingface" HF_HUB_OFFLINE=1
-R=artifacts/experiments/repro_$(date +%Y%m%d)
-
-# M9: retrain both models on the same split. Compare predictions with the historical M9.
-.venv/Scripts/python.exe scripts/run_experiment_m9.py tfidf  $R/m9
-.venv/Scripts/python.exe scripts/run_experiment_m9.py xlmr   $R/m9
-.venv/Scripts/python.exe scripts/run_experiment_m9.py report $R/m9
-
-# M10: the three seed runs, then the paired analysis of the historical M9.
-.venv/Scripts/python.exe scripts/run_error_analysis_m10.py seeds  $R/m10
-.venv/Scripts/python.exe scripts/run_error_analysis_m10.py report $R/m10
-
-# M11: TF-IDF investigation. It has built-in checks that stop it if the quoted findings change.
-.venv/Scripts/python.exe scripts/run_tfidf_investigation_m11.py $R/m11
-
-# Read-only check that every saved model reloads and reproduces its saved predictions.
-.venv/Scripts/python.exe scripts/check_model_artifacts.py $R/m12_checks
-```
-
-What to expect when comparing a reproduction with the historical results:
+What applied, before retirement, when comparing a reproduction with the historical results:
 - **TF-IDF** is deterministic. Its predictions must match exactly; M11 and the M12 check both verify this.
 - **XLM-R** is seeded, but CPU kernels and thread counts can change results slightly, so a retrained model
   can differ by a few predictions.

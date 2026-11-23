@@ -29,6 +29,8 @@ data/*
 data/samples/*
 !data/samples/smoke_test.csv
 artifacts/
+# Web app uploads and results (real data, deleted after 24 hours); already covered by artifacts/ above
+artifacts/app_jobs/
 logs/
 
 # Secrets and environment variables

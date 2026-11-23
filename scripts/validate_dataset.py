@@ -15,6 +15,7 @@ report is safe to share or log even for real data.
 from __future__ import annotations
 
 import argparse
+import io
 import sys
 from pathlib import Path
 
@@ -36,13 +37,16 @@ class DatasetReadError(Exception):
     """The CSV could not be loaded at all."""
 
 
-def load_dataset(path: Path) -> pd.DataFrame:
-    """Read the CSV as plain strings so no value is silently converted or dropped."""
-    if not path.is_file():
+def load_dataset(path: Path, data: bytes | None = None) -> pd.DataFrame:
+    """Read the CSV as plain strings so no value is silently converted or dropped.
+
+    `data`, if given, is that file's content as already read and hashed: it is parsed instead of reading again.
+    """
+    if data is None and not path.is_file():
         raise DatasetReadError(f"File not found: {path}")
     try:
         # keep_default_na=False: text such as "NA" or "null" stays as text; blanks become "".
-        df = pd.read_csv(path, dtype=str, keep_default_na=False, encoding="utf-8-sig")
+        df = pd.read_csv(path if data is None else io.BytesIO(data), dtype=str, keep_default_na=False, encoding="utf-8-sig")
     except pd.errors.EmptyDataError:
         raise DatasetReadError(f"File is empty: {path}") from None
     except UnicodeDecodeError as exc:

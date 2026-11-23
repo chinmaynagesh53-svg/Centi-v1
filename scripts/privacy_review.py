@@ -16,7 +16,7 @@ review_notes. privacy_review_decision is entered by a person, one of:
     not_needed          no personal details: text unchanged, anonymized=not_needed
     redact              text replaced by the reviewer's redacted_text exactly, anonymized=yes
     exclude             must not be used: record unchanged, stays blocked, note added
-Nothing is inferred: permission, blank cells or an unchanged text never count as a decision,
+Nothing is inferred: blank cells or an unchanged text never count as a decision,
 and no text is ever redacted automatically.
 
 Refuses everything if the worksheet does not match the working file (columns, duplicate or
@@ -28,6 +28,8 @@ listed. A blank anonymized (e.g. a pilot record) counts as undecided, like no.
 The redaction log has one row per applied decision with the sha256 of the original and new
 text (never the text), so check_provenance.py --redaction-log can trace redacted records to
 their unchanged source. Source files, the worksheet and the input working file are never modified.
+The working file may be schema 2 or schema 3; the new file keeps its schema and column order, and under
+schema 3 the source columns (source_sentiment_label, source_decision_record_id, dates) are never changed.
 The new working file has source_reference blank for every record (a post link identifies the author
 even after redaction); the original stays in the unchanged input file, found by comment_id.
 Exit codes: 0 = valid (and written with --write), 1 = refused or contradictions found, 2 = unreadable.
@@ -46,9 +48,10 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))  # make `backend` and `scripts` importable
 
-from backend.app.services.annotation import ANNOTATION_COLUMNS  # noqa: E402
+from backend.app.services.annotation import require_schema3_notes, schema_of  # noqa: E402
+from scripts import consumed_registry as cr  # noqa: E402
 from scripts.export_annotations import location_problem, publish_csv  # noqa: E402
-from scripts.validate_dataset import DatasetReadError, load_dataset  # noqa: E402
+from scripts.validate_dataset import DatasetReadError  # noqa: E402
 
 SHEET_COLUMNS = ["comment_id", "language", "original_text", "privacy_review_decision", "redacted_text",
                  "review_notes"]
@@ -63,10 +66,14 @@ def text_sha256(text: str) -> str:
 
 def plan(sheet: pd.DataFrame, work: pd.DataFrame) -> tuple[list[str], dict[str, list[str]], pd.DataFrame]:
     """(refusals, contradictions by problem -> IDs, applicable rows with their working-file position)."""
+    cr.load()  # refuse before anything else
     if list(sheet.columns) != SHEET_COLUMNS:
         raise DatasetReadError(f"privacy worksheet columns must be exactly {SHEET_COLUMNS}")
-    if sorted(work.columns) != sorted(ANNOTATION_COLUMNS):
-        raise DatasetReadError("the working file must have the annotation template's columns")
+    if schema_of(work.columns) is None:
+        raise DatasetReadError("the working file must have the annotation template's columns (schema 2 or 3)")
+    require_schema3_notes(work)  # a Schema3NotesError is a DatasetReadError
+    cr.require_frame(work)  # original and redacted text, while the original is still available
+    cr.require_frame(sheet)
     sid, wid = sheet["comment_id"].str.strip(), work["comment_id"].str.strip()
     pos = pd.Series(range(len(work)), index=wid)[~wid.duplicated(keep=False).to_numpy()]
     found = sid.isin(pos.index)
@@ -128,12 +135,13 @@ def apply(sheet: pd.DataFrame, work: pd.DataFrame, sheet_name: str, sheet_sha: s
         out.iat[i, out.columns.get_loc("notes")] = f"{prev} | {note}" if prev else note
         log.append([r.comment_id.strip(), decision, sheet_name, sheet_sha, text_sha256(before), text_sha256(after),
                     (today or date.today()).isoformat()])
-    changed = [c for c in ANNOTATION_COLUMNS if not out[c].equals(work[c])]
+    changed = [c for c in work.columns if not out[c].equals(work[c])]
     if not set(changed) <= {"text", "anonymized", "notes", "source_reference"}:
         raise ValueError(f"internal error: privacy apply would change {changed}")
     return out, pd.DataFrame(log, columns=LOG_COLUMNS, dtype=str)
 
 
+@cr.guarded_cli
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
@@ -153,7 +161,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"ERROR: {problem}", file=sys.stderr)
             return 1
     try:
-        sheet, work = load_dataset(args.worksheet), load_dataset(args.working)
+        (sheet, sha), (work, work_sha) = cr.read_checked(args.worksheet), cr.read_checked(args.working)
         refusals, contradictions, ok = plan(sheet, work)
     except DatasetReadError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
@@ -177,8 +185,10 @@ def main(argv: list[str] | None = None) -> int:
     if ok.empty:
         print("Nothing to apply: no explicit decision. Nothing written.")
         return 1
-    sha = hashlib.sha256(args.worksheet.read_bytes()).hexdigest()
     out, log = apply(sheet, work, args.worksheet.name, sha)
+    cr.require_unchanged(args.worksheet, sha, "source_changed")
+    cr.require_unchanged(args.working, work_sha)
+    cr.require_frame(out)  # before the log is written
     try:
         publish_csv(log, args.log, check=lambda df: [] if list(df.columns) == LOG_COLUMNS else ["bad log columns"])
         publish_csv(out, args.write, check=lambda df: [] if list(df.columns) == list(work.columns)

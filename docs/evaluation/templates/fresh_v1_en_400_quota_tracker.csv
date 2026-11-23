@@ -1,0 +1,5 @@
+label,target_quota,included_count,pending_count,excluded_count,quota_met,note
+positive,100,,,,,TARGET QUOTA ONLY - no records collected or approved
+negative,100,,,,,TARGET QUOTA ONLY - no records collected or approved
+neutral,100,,,,,TARGET QUOTA ONLY - no records collected or approved
+mixed,100,,,,,TARGET QUOTA ONLY - no records collected or approved

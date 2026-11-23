@@ -1,18 +1,21 @@
 """Twitter/X pilot importer tests. Synthetic rows only; never the real review file."""
 
+import contextlib
 import csv
+import hashlib
 import io
-import subprocess
-import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from scripts.import_twitter_reviews import SOURCE_COLUMNS, convert
+from backend.tests.isolation import isolated
+from backend.tests.registry_sandbox import data_dir
+from scripts import import_twitter_reviews
+from scripts.import_twitter_reviews import SOURCE_COLUMNS, convert, main
 from scripts.validate_dataset import load_dataset
 
-ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / "scripts" / "import_twitter_reviews.py"
 
 ROWS = [  # (#, Language, Review, Sentiment): quoted commas, quotes, newline, Unicode, spaces
     ("1", "English", "Synthetic: great, fast, \"cheap\" service", "Positive"),
@@ -20,6 +23,15 @@ ROWS = [  # (#, Language, Review, Sentiment): quoted commas, quotes, newline, Un
     ("3", "Hindi", "सिंथेटिक: उत्पाद अच्छा है, पर डिलीवरी धीमी थी", "Mixed"),
     ("4", "english", "  Synthetic: line one\nline two  ", " NEGATIVE "),
 ]
+
+
+PRODUCTION_PREFIX = import_twitter_reviews.ID_PREFIX  # read before it is patched
+PREFIX_SHA256 = "42612d4d68371e89ca9e6499b2b59f498748126ebbedb1b1ed66ab87fee07801"
+
+
+def setUpModule():
+    unittest.enterModuleContext(isolated())
+    unittest.enterModuleContext(mock.patch.object(import_twitter_reviews, "ID_PREFIX", "SYNTEST-PILOT"))
 
 
 def source_csv(rows=ROWS, header=SOURCE_COLUMNS, bom=True, raw=None):
@@ -34,7 +46,7 @@ def source_csv(rows=ROWS, header=SOURCE_COLUMNS, bom=True, raw=None):
 
 class ImportTests(unittest.TestCase):
     def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory(dir=ROOT / "data", prefix="_test_")
+        self._tmp = tempfile.TemporaryDirectory(dir=data_dir(), prefix="_test_")
         self.tmp = Path(self._tmp.name)
         self.addCleanup(self._tmp.cleanup)
         self.out = self.tmp / "out" / "pilot.csv"
@@ -45,15 +57,18 @@ class ImportTests(unittest.TestCase):
         return src
 
     def run_script(self, src, out=None):
-        return subprocess.run([sys.executable, str(SCRIPT), str(src), str(out or self.out)],
-                              capture_output=True, text=True, encoding="utf-8", cwd=ROOT)
+        stdout, stderr = io.StringIO(), io.StringIO()  # in-process, so the sandbox's synthetic registry applies
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = main([str(src), str(out or self.out)])
+        return types.SimpleNamespace(returncode=code, stdout=stdout.getvalue(), stderr=stderr.getvalue())
 
     def test_maps_columns_and_preserves_text_exactly(self):
+        self.assertEqual(hashlib.sha256(PRODUCTION_PREFIX.encode()).hexdigest(), PREFIX_SHA256)
         for bom in (True, False):
             with self.subTest(bom=bom):
                 df, errors = convert(self.write(source_csv(bom=bom)))
                 self.assertEqual(errors, [])
-                self.assertEqual(list(df["comment_id"]), ["TWX-001", "TWX-002", "TWX-003", "TWX-004"])
+                self.assertEqual(list(df["comment_id"]), ["SYNTEST-PILOT-001", "SYNTEST-PILOT-002", "SYNTEST-PILOT-003", "SYNTEST-PILOT-004"])
                 self.assertEqual(list(df["language"]), ["en", "es", "hi", "en"])
                 self.assertEqual(list(df["sentiment"]), ["positive", "negative", "mixed", "negative"])
                 self.assertEqual(list(df["text"]), [r[2] for r in ROWS])
@@ -84,9 +99,9 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(self.out.read_text(encoding="utf-8"), "keep me")
 
     def test_destination_outside_data_refused(self):
-        r = self.run_script(self.write(source_csv()), ROOT / "data" / "samples" / "x.csv")
+        r = self.run_script(self.write(source_csv()), data_dir() / "samples" / "x.csv")
         self.assertEqual(r.returncode, 1)
-        self.assertFalse((ROOT / "data" / "samples" / "x.csv").exists())
+        self.assertFalse((data_dir() / "samples" / "x.csv").exists())
 
     def test_invalid_sources_rejected_and_nothing_written(self):
         cases = {

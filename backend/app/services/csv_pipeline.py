@@ -10,10 +10,14 @@ import pandas as pd
 
 from backend.app.models.base import SentimentClassifier
 from backend.app.schemas.sentiment import OUTPUT_COLUMNS, Prediction
+from backend.app.services.annotation import DATA_USE_NOTICE
 from backend.app.services.ingestion import IngestionError, ingest_csv
 from backend.app.services.mixed_breakdown import BreakdownExtractor, run_breakdown
 from scripts.validate_dataset import load_dataset
 
+# The classifiers are trained on project data, so every exported row carries the CLAUDE.md section 10 notice.
+# A column, not a comment line: a comment line would break CSV readers. Disclosure only; nothing branches on it.
+NOTICE_COLUMN = "data_use_notice"
 
 def _predict(classifier: SentimentClassifier, texts: list[str]) -> list[Prediction | str]:
     """One Prediction per text, or the failure reason for that text.
@@ -45,6 +49,8 @@ def classify_frame(df: pd.DataFrame, classifier: SentimentClassifier,
     """Add the output columns to an ingested frame. Every row is kept. Only valid rows are classified, each once."""
     if not df.index.is_unique:
         raise ValueError("Frame index must be unique so each result goes to exactly one row")
+    if NOTICE_COLUMN in df.columns:  # same rule as ingestion's check for the other output columns
+        raise IngestionError(f"Input already has output column(s) {[NOTICE_COLUMN]}; rename them first")
     out = df.copy()
     for col in OUTPUT_COLUMNS[:-1]:  # processing_error already exists
         out[col] = ""
@@ -64,8 +70,9 @@ def classify_frame(df: pd.DataFrame, classifier: SentimentClassifier,
             out.at[idx, "sentiment_breakdown"] = json.dumps(
                 [p.model_dump() for p in breakdown.portions], ensure_ascii=False)
 
+    out[NOTICE_COLUMN] = DATA_USE_NOTICE
     original = [c for c in df.columns if c != "processing_error"]
-    return out[original + OUTPUT_COLUMNS]
+    return out[original + OUTPUT_COLUMNS + [NOTICE_COLUMN]]
 
 
 def export_csv(df: pd.DataFrame, path: Path) -> None:

@@ -1,16 +1,25 @@
-"""M12 regression tests: numeric report rounding, recorded experiment settings, overwrite guards."""
+"""M12 regression tests: report rounding, recorded settings, overwrite guards, retired experiment paths."""
 
+import inspect
 import json
 import math
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from backend.app.models.tfidf_baseline import TfidfBaseline, build_pipeline
 from scripts import run_error_analysis_m10 as m10
 from scripts import run_experiment_m9 as m9
-from scripts.evaluate_baseline import _round
+from scripts import run_tfidf_investigation_m11 as m11
+from scripts.evaluate_baseline import EvaluationRefused, _round
 from synthetic_data import training_frame
+
+with mock.patch.dict(os.environ):  # importing the checker sets HF_HUB_OFFLINE; keep that out of other tests
+    from scripts import check_model_artifacts as checker
 
 M9_METRICS = m9.ROOT / "artifacts" / "experiments" / "m9_single_review_196" / "metrics.json"
 
@@ -50,7 +59,8 @@ class RoundTests(unittest.TestCase):
 
 class RecordedSettingsTests(unittest.TestCase):
     def test_sklearn_settings_separate_configured_from_defaulted(self):
-        model = TfidfBaseline.train(training_frame())
+        frame = training_frame()
+        model = TfidfBaseline(build_pipeline().fit(frame["text"].tolist(), frame["sentiment"].tolist()))
         s = m9.sklearn_settings(model.pipeline)
         self.assertEqual(s["configured"]["tfidf__analyzer"], "char_wb")
         self.assertEqual(s["configured"]["clf__class_weight"], "balanced")
@@ -94,11 +104,11 @@ class OverwriteGuardTests(unittest.TestCase):
         m9.refuse_historical(m9.ROOT / "artifacts" / "experiments" / "repro_m9")
         m9.refuse_historical(m9.ROOT / "artifacts" / "experiments" / "m9_single_review_196_repro")
 
-    def test_m10_report_refuses_before_writing_when_any_output_exists(self):
+    def test_m10_report_refuses_without_changing_an_existing_output(self):
         with tempfile.TemporaryDirectory() as d:
             out = Path(d)
             (out / "per_class_comparison.csv").write_text("sentinel", encoding="utf-8")
-            with self.assertRaises(SystemExit):
+            with self.assertRaises(EvaluationRefused):
                 m10.stage_report(out)
             self.assertEqual((out / "per_class_comparison.csv").read_text(encoding="utf-8"), "sentinel")
             self.assertEqual(sorted(p.name for p in out.iterdir()), ["per_class_comparison.csv"])
@@ -129,20 +139,51 @@ class OptimisedModeTests(unittest.TestCase):
         m9.require(True, "unused")
 
     def test_safeguard_still_fails_under_python_O(self):
-        import subprocess
-        import sys
-        with tempfile.TemporaryDirectory() as d:
-            for k, ids in (("tfidf_logreg", ["a", "b"]), ("xlm_roberta", ["a", "c"])):  # different test IDs
-                (Path(d) / f"predictions_{k}.csv").write_text(
-                    "comment_id,language,sentiment,split,predicted\n"
-                    + "".join(f"{i},en,positive,test,positive\n" for i in ids), encoding="utf-8")
-            code = ("import sys\nfrom pathlib import Path\n"
-                    "assert False  # removed by -O; proves the safeguard below does not rely on assert\n"
-                    "from scripts import run_error_analysis_m10 as m\nm.load_preds(Path(sys.argv[1]))")
-            r = subprocess.run([sys.executable, "-O", "-c", code, d],
-                               cwd=m9.ROOT, capture_output=True, text=True, encoding="utf-8")
+        code = ("assert False  # removed by -O; proves the safeguard below does not rely on assert\n"
+                "from scripts import run_experiment_m9 as m\nm.require(False, 'safeguard failed')")
+        r = subprocess.run([sys.executable, "-O", "-c", code],
+                           cwd=m9.ROOT, capture_output=True, text=True, encoding="utf-8")
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("IntegrityError: models were not evaluated on the same test IDs", r.stderr)
+        self.assertIn("IntegrityError: safeguard failed", r.stderr)
+
+
+class RetiredExperimentTests(unittest.TestCase):
+    REFUSING = {
+        m9: "main build_dataset load_split stage_tfidf stage_xlmr stage_report",
+        m10: "main m9_hashes stage_seeds load_preds class_metrics seed_summary stage_report",
+        m11: "main stream_hashes read verify_runs check_baseline_reproduces diagnostics scores "
+             "run_validation_experiments run_rows",
+        checker: "main read probe check_tfidf check_xlmr",
+    }
+
+    def test_python_callers_are_refused_before_any_side_effect(self):
+        for module, names in self.REFUSING.items():
+            for name in names.split():
+                with self.subTest(script=module.__name__, function=name):
+                    function = getattr(module, name)
+                    args = [object() for _ in inspect.signature(function).parameters]
+                    blocked = mock.Mock(side_effect=AssertionError("side effect before refusal"))
+                    # These also keep a regression away from real data: some of these functions take no arguments.
+                    with (mock.patch("builtins.open", blocked), mock.patch("pandas.read_csv", blocked),
+                          mock.patch.multiple(Path, open=blocked, read_text=blocked, read_bytes=blocked,
+                                              exists=blocked, mkdir=blocked, rglob=blocked),
+                          mock.patch.object(sys, "argv", ["retired"]),
+                          self.assertRaises(EvaluationRefused) as caught):
+                        function(*args)
+                    self.assertEqual(str(caught.exception), m9.RETIRED)
+                    blocked.assert_not_called()
+
+    def test_command_line_is_refused(self):
+        # A temp output is outside artifacts/, so even a regressed script would stop before reading data.
+        with tempfile.TemporaryDirectory() as d:
+            for name in OptimisedModeTests.SCRIPTS:
+                for flags in ([], ["-O"]):
+                    for args in ([], ["--help"], ["report", d]):
+                        with self.subTest(script=name, flags=flags, args=args):
+                            r = subprocess.run([sys.executable, *flags, str(m9.ROOT / "scripts" / name), *args],
+                                               cwd=m9.ROOT, capture_output=True, text=True, encoding="utf-8")
+                            self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", f"ERROR: {m9.RETIRED}\n"))
+            self.assertEqual(list(Path(d).iterdir()), [])
 
 
 class PredictInputTests(unittest.TestCase):

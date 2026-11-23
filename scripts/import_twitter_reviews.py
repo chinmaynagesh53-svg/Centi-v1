@@ -26,6 +26,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))  # make `backend` and `scripts` importable
 
+from scripts import consumed_registry as cr  # noqa: E402
 from scripts.export_annotations import location_problem, publish_csv  # noqa: E402
 from scripts.validate_dataset import REQUIRED_COLUMNS, DatasetReadError, validate  # noqa: E402
 
@@ -42,6 +43,7 @@ class SourceReadError(Exception):
 
 def convert(path: Path) -> tuple[pd.DataFrame, list[str]]:
     """Return (canonical frame, row errors). Errors name CSV lines and source IDs, never text."""
+    cr.load()  # refuse before the source is read
     try:
         with open(path, encoding="utf-8-sig", newline="") as f:  # utf-8-sig: BOM optional
             reader = csv.DictReader(f, strict=True)
@@ -83,9 +85,12 @@ def convert(path: Path) -> tuple[pd.DataFrame, list[str]]:
     ids = df["comment_id"]
     for cid in sorted(ids[(ids != "") & ids.duplicated()].unique()):
         errors.append(f"duplicate '#' value: {cid}")
+    if not errors:  # a source with errors is refused whole anyway
+        cr.require_frame(df)
     return df, errors
 
 
+@cr.guarded_cli
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")

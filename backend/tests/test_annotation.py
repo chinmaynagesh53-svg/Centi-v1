@@ -2,9 +2,11 @@
 
 import json
 import os
-import subprocess
-import sys
+import contextlib
+import importlib
+import io
 import tempfile
+import types
 import unittest
 from datetime import date
 from pathlib import Path
@@ -12,14 +14,16 @@ from unittest import mock
 
 import pandas as pd
 
+from backend.app.services import annotation as annotation_service
 from backend.app.services.annotation import (
     ANNOTATION_COLUMNS, TARGET_PER_CELL, AnnotationFileError, assess, export_canonical, progress,
 )
+from backend.tests.isolation import DECISIONS, TEMPLATE, isolated
+from backend.tests.registry_sandbox import data_dir
+from scripts.consumed_registry import ConsumedGuardError
 from scripts.validate_dataset import REQUIRED_COLUMNS, validate
 
-ROOT = Path(__file__).resolve().parents[2]
 TODAY = date(2026, 11, 16)
-TEMPLATE = ROOT / "docs" / "templates" / "annotation_template.csv"
 
 # Unicode pairs that look identical but are stored differently (NFC vs NFD).
 ES_NFC, ES_NFD = "Synthetic: el envío fue rápido.", "Synthetic: el envío fue rápido."
@@ -27,14 +31,18 @@ HI_NFC = "Synthetic: क़िला"    # QA (U+0958) decomposed: KA + NUKTA
 HI_NFD = "Synthetic: क़िला"          # QA precomposed; NFC turns it into KA + NUKTA
 
 
+def setUpModule():
+    unittest.enterModuleContext(isolated())
+
+
 def record(i, **overrides):
     """A fully valid, double-reviewed, approved synthetic record; override any field."""
     r = {
         "comment_id": f"syn-{i:04d}", "text": f"Synthetic comment number {i}.", "language": "en",
         "source_category": "synthetic_test", "collection_date": "2026-11-01", "source_reference": "",
-        "permission_status": "granted", "anonymized": "not_needed", "collection_method": "written for tests",
-        "annotator_1": "A1", "label_1": "positive", "annotator_2": "A2", "label_2": "positive",
-        "uncertain": "", "adjudicator": "OWNER", "adjudicated_label": "positive",
+        "anonymized": "not_needed", "collection_method": "written for tests",
+        "annotator_1": "FICTIONAL-PERSON-01", "label_1": "positive", "annotator_2": "FICTIONAL-PERSON-02", "label_2": "positive",
+        "uncertain": "", "adjudicator": "FICTIONAL-PERSON-03", "adjudicated_label": "positive",
         "review_status": "approved", "notes": "",
     }
     r.update(overrides)
@@ -52,7 +60,7 @@ def problems(df):
 
 class ReviewStateTests(unittest.TestCase):
     def test_template_matches_columns_and_has_no_rows(self):
-        self.assertEqual(TEMPLATE.read_text(encoding="utf-8").splitlines(), [",".join(ANNOTATION_COLUMNS)])
+        self.assertEqual((data_dir().parent / "docs" / "templates" / TEMPLATE).read_text(encoding="utf-8").splitlines(), [",".join(ANNOTATION_COLUMNS)])
 
     def test_valid_double_reviewed_record_is_approved(self):
         state, issues = assess(frame(record(1)), today=TODAY)
@@ -106,7 +114,7 @@ class ReviewStateTests(unittest.TestCase):
     def test_approved_needs_two_independent_annotators(self):
         p = problems(frame(record(1, label_2="", annotator_2="")))
         self.assertTrue(any("needs two independent annotator labels" in x for x in p), p)
-        p = problems(frame(record(1, annotator_2="a1")))  # same person, different case
+        p = problems(frame(record(1, annotator_2="fictional-person-01")))  # same person, different case
         self.assertTrue(any("not independent" in x for x in p), p)
 
     def test_single_reviewed_records(self):
@@ -161,15 +169,14 @@ class ReviewStateTests(unittest.TestCase):
 
     def test_provenance_required(self):
         df = frame(record(1, source_category="", collection_method="", collection_date="16/11/2026"),
-                   record(2, collection_date="2027-01-01"), record(3, permission_status="unknown"),
-                   record(4, anonymized="no"), record(5, permission_status="public"))
+                   record(2, collection_date="2027-01-01"), record(4, anonymized="no"),
+                   record(5, anonymized="public"))
         p = problems(df)
         for expected in ("syn-0001: missing source_category", "syn-0001: missing collection_method",
                          "syn-0001: missing or invalid collection_date (use YYYY-MM-DD)",
                          "syn-0002: collection_date is in the future", "syn-0004: approved but anonymized is 'no'",
-                         "syn-0005: invalid permission_status (use one of: granted, licensed, pending, unknown, denied)"):
+                         "syn-0005: invalid anonymized (use one of: yes, not_needed, no)"):
             self.assertIn(expected, p)
-        self.assertTrue(any(x.startswith("syn-0003: approved but permission_status") for x in p))
         self.assertEqual(progress(df, today=TODAY)["totals"]["approved"], 0)
 
     def test_missing_columns_rejected(self):
@@ -188,11 +195,11 @@ class AdjudicationNoteTests(unittest.TestCase):
     SINGLE = dict(label_2="", annotator_2="", review_status="approved_single_review")
     # Notes a tool writes during import or transfer; none of them is an adjudicator's explanation.
     GENERATED = [
-        "from twitter_x_196_batch.csv",
+        "from synthetic_batch.csv",
         "source #3; source-provided sentiment (unverified, not an annotation): negative",
-        "canonical source: no provenance, permission or anonymisation recorded, fill these in before "
+        "canonical source: no provenance or anonymisation recorded, fill these in before "
         "approval; source-provided sentiment (unverified, not an annotation): mixed",
-        "UNRESOLVED DUPLICATE of pilot.csv:P-1",
+        "UNRESOLVED DUPLICATE of pilot.csv:SYN-PILOT-1",
         "reviewer note: sarcasm?",
         "from pilot.csv | source-provided sentiment (unverified, not an annotation): positive"
         " | UNRESOLVED DUPLICATE of b.csv:syn-0001 | reviewer note: praise is ironic",
@@ -268,6 +275,65 @@ class AdjudicationNoteTests(unittest.TestCase):
         self.assertFalse(state["approved"].any())
 
 
+class UncertainSecondReviewerTests(unittest.TestCase):
+    """annotator_2 recorded, label_2 blank: the second annotator looked but was uncertain."""
+    UNSURE = dict(annotator_2="FICTIONAL-PERSON-04", label_2="", uncertain="no", review_status="approved_single_review")
+    NOTE = "from b.csv | second review from s.csv | adjudication: context shows the praise is sincere"
+    RULE = "second annotator reviewed this record but gave no label (uncertain)"
+
+    def check(self, **kw):
+        state, issues = assess(frame(record(1, **{**self.UNSURE, **kw})), today=TODAY)
+        return state.loc[0], [i["problem"] for i in issues]
+
+    def test_still_uncertain_is_blocked_under_any_approval(self):
+        for status in ("approved", "approved_single_review"):
+            for notes in ("", self.NOTE):
+                with self.subTest(status=status, notes=notes):
+                    s, p = self.check(uncertain="yes", review_status=status, notes=notes)
+                    self.assertFalse(s["approved"])
+                    self.assertIn("flagged uncertain; resolve before approval", p)
+
+    def test_single_review_needs_an_adjudication_note(self):
+        for notes in ("", "second review from s.csv: unsure, sarcasm?", "adjudication:"):
+            with self.subTest(notes=notes):
+                s, p = self.check(notes=notes)
+                self.assertFalse(s["approved"])
+                self.assertTrue(any(x.startswith(self.RULE) and "'adjudication: <reason>'" in x for x in p), p)
+        df = frame(record(1, notes=self.NOTE, **self.UNSURE))
+        state, issues = assess(df, today=TODAY)
+        self.assertEqual(issues, [])
+        self.assertTrue(state.loc[0, "approved"] and state.loc[0, "single"])
+        self.assertFalse(state.loc[0, "double_reviewed"])
+        self.assertEqual((df.loc[0, "annotator_2"], df.loc[0, "label_2"]), ("FICTIONAL-PERSON-04", ""))  # nothing filled in
+
+    def test_approved_is_still_refused(self):
+        s, p = self.check(review_status="approved", notes=self.NOTE)
+        self.assertFalse(s["approved"])
+        self.assertTrue(any("needs two independent annotator labels" in x for x in p), p)
+        self.assertFalse(any("if a second annotator is unavailable" in x for x in p), p)
+
+    def test_rejection_is_always_allowed(self):
+        s, p = self.check(uncertain="yes", review_status="rejected", adjudicator="", adjudicated_label="")
+        self.assertEqual(p, [])
+        self.assertFalse(s["approved"])
+
+    def test_export_and_counts_keep_it_single_reviewed(self):
+        from backend.app.services.annotation import pipeline_counts
+        df = frame(record(1), record(2, notes=self.NOTE, **self.UNSURE), record(3, **self.UNSURE))
+        self.assertEqual(list(export_canonical(df, today=TODAY)["comment_id"]), ["syn-0001"])
+        self.assertEqual(list(export_canonical(df, include_single_review=True, today=TODAY)["comment_id"]),
+                         ["syn-0001", "syn-0002"])  # syn-0003 has no note: never exported
+        c = pipeline_counts(df, today=TODAY)
+        self.assertEqual((c["approved_single_review_valid"], c["independently_verified"],
+                          c["canonical_training_eligible"], c["evaluation_eligible"]), (1, 1, 1, 1))
+        t = progress(df, today=TODAY)["totals"]
+        self.assertEqual((t["independently_reviewed"], t["approved_single_review"], t["approval_blocked"]), (1, 1, 1))
+
+    def test_records_without_a_second_annotator_need_no_note(self):
+        state, issues = assess(frame(record(1, **SINGLE)), today=TODAY)
+        self.assertEqual(issues, [])
+        self.assertTrue(state.loc[0, "single"])
+
 
 class ProgressCountTests(unittest.TestCase):
     def test_invalid_status_and_language_are_accounted_for(self):
@@ -338,13 +404,89 @@ class ExportTests(unittest.TestCase):
 
 
 def data_tempdir():
-    """Exports may only go under data/, so fixtures live in a throwaway folder there."""
-    return tempfile.TemporaryDirectory(dir=ROOT / "data", prefix="_test_")
+    """A throwaway folder under the sandbox's data/ (in the system temp folder), never the real one."""
+    return tempfile.TemporaryDirectory(dir=data_dir(), prefix="_test_")
 
 
 def run_script(name, *args):
-    return subprocess.run([sys.executable, str(ROOT / "scripts" / name), *map(str, args)],
-                          capture_output=True, text=True, encoding="utf-8")
+    """The command's main() in this process: a subprocess would lose the sandbox's synthetic registry."""
+    main = importlib.import_module("scripts." + name.removesuffix(".py")).main
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            code = main([str(a) for a in args])
+        except SystemExit as exc:
+            code = exc.code
+    return types.SimpleNamespace(returncode=code, stdout=out.getvalue(), stderr=err.getvalue())
+
+
+class SchemaAndEligibilityTests(unittest.TestCase):
+    """Schema 2: approved and passing every check is eligible. Schema 1 is never a source of eligibility."""
+
+    def test_schema_1_is_refused_whatever_its_value(self):
+        self.assertEqual(len(ANNOTATION_COLUMNS), 17)
+        for value in ("granted", "denied", ""):
+            old = frame(record(1)).assign(permission_status=value)
+            with self.subTest(value=value):
+                for fn in (assess, export_canonical, annotation_service.pipeline_counts):
+                    with self.assertRaises(AnnotationFileError):
+                        fn(old)
+
+    def test_eligible_is_exactly_the_independently_verified_pool(self):
+        df = frame(record(1), record(2, review_status="pending"), record(3, **SINGLE))
+        self.assertEqual(export_canonical(df, today=TODAY)["comment_id"].tolist(), ["syn-0001"])
+        c = annotation_service.pipeline_counts(df, today=TODAY)
+        self.assertEqual((c["independently_verified"], c["canonical_training_eligible"], c["evaluation_eligible"]),
+                         (1, 1, 1))
+
+    def test_no_other_safeguard_is_weakened(self):
+        df = frame(
+            record(1, annotator_2="", label_2=""),                      # one annotator
+            record(2, annotator_2="fictional-person-01"),                                 # same person
+            record(3, anonymized="no"),                                  # privacy
+            record(4, uncertain="yes"),                                  # uncertain
+            record(5, label_2="negative", adjudicated_label="mixed"),   # no explanation
+            record(6, collection_date=""),                               # provenance
+            record(7, source_category=""),                               # provenance
+            record(8, text="Synthetic duplicate."),                      # duplicate text
+            record(9, text="synthetic  DUPLICATE."),
+            record(10, adjudicator=""),                                  # no adjudicator
+        )
+        self.assertFalse(assess(df, today=TODAY)[0]["approved"].any(), problems(df))
+        self.assertTrue(export_canonical(df, today=TODAY).empty)
+        self.assertEqual(annotation_service.pipeline_counts(df, today=TODAY)["evaluation_eligible"], 0)
+
+    def test_export_follows_its_record_whatever_the_row_index(self):
+        df = frame(record(1), record(2, review_status="pending")).iloc[::-1]
+        self.assertEqual(export_canonical(df, today=TODAY)["comment_id"].tolist(), ["syn-0001"])
+
+    def test_privacy_and_label_counts_follow_their_record_whatever_the_row_index(self):
+        # The only privacy-cleared, labelled record is rejected, so neither count may include it.
+        df = frame(record(1, review_status="rejected", anonymized="yes"),
+                   record(2, review_status="pending", anonymized="no", annotator_1="", label_1="",
+                          annotator_2="", label_2="", adjudicator="", adjudicated_label=""))
+        for shuffled in (df, df.iloc[::-1], df.set_index(pd.Index([7, 3]))):
+            with self.subTest(index=shuffled.index.tolist()):
+                c = annotation_service.pipeline_counts(shuffled, today=TODAY)
+                self.assertEqual((c["active"], c["privacy_cleared"], c["labelled"]), (1, 0, 0))
+
+    def test_export_and_readiness_scripts_print_the_data_use_notice(self):
+        tmp = data_tempdir()
+        self.addCleanup(tmp.cleanup)
+        work = Path(tmp.name) / "work.csv"
+        frame(record(1)).to_csv(work, index=False, encoding="utf-8")
+        before = work.read_bytes()
+        export = run_script("export_annotations.py", work, Path(tmp.name) / "out.csv")
+        self.assertEqual(export.returncode, 0, export.stderr)
+        readiness = run_script("annotation_readiness.py", work)
+        for out in (export.stdout, readiness.stdout):
+            self.assertIn(annotation_service.DATA_USE_NOTICE, out)
+            self.assertNotIn("Synthetic comment", out)
+        self.assertEqual(work.read_bytes(), before)  # the working file is never changed
+
+    def test_decision_records_exist(self):
+        for name in DECISIONS:  # synthetic copies: the real records are never looked up
+            self.assertTrue((data_dir().parent / "docs" / "decisions" / name).is_file(), name)
 
 
 class ScriptTests(unittest.TestCase):
@@ -402,7 +544,7 @@ class ScriptTests(unittest.TestCase):
 
     def test_export_refuses_locations_outside_data(self):
         outside = Path(tempfile.gettempdir()) / f"centi_leak_{os.getpid()}.csv"
-        for target in (ROOT / "docs" / "leak.csv", ROOT / "data" / "samples" / "leak.csv", outside):
+        for target in (data_dir().parent / "docs" / "leak.csv", data_dir() / "samples" / "leak.csv", outside):
             result = run_script("export_annotations.py", self.work, target)
             self.assertEqual(result.returncode, 1)
             self.assertIn("must be a file under data/", result.stderr)
@@ -433,29 +575,31 @@ class ExportSafetyTests(unittest.TestCase):
         return sorted(p.name for p in folder.iterdir() if p.name.endswith(".tmp.csv"))
 
     def test_include_single_reviewed_does_not_bypass_checks(self):
-        blocked = [record(1, permission_status="unknown", **SINGLE), record(2, permission_status="", **SINGLE),
+        blocked = [record(1, source_category="", **SINGLE), record(2, collection_method="", **SINGLE),
                    record(3, anonymized="no", **SINGLE), record(4, adjudicated_label="", **SINGLE),
                    record(5, adjudicator="", **SINGLE), record(6, uncertain="yes", **SINGLE),
-                   record(7, comment_id="", **SINGLE), record(8, comment_id="syn-0009", **SINGLE),
+                   record(7, collection_date="", **SINGLE), record(8, comment_id="syn-0009", **SINGLE),
                    record(9, **SINGLE), record(10, text="Same text", **SINGLE),
                    record(11, text="  same TEXT ", **SINGLE), record(12, language="fr", **SINGLE),
                    record(13, review_status="Approved_Single_Review", label_2="", annotator_2="")]
         out = export_canonical(frame(*blocked), include_single_review=True, today=TODAY)
         self.assertTrue(out.empty, list(out["comment_id"]))
+        with self.assertRaisesRegex(ConsumedGuardError, "fingerprint_empty"):  # no ID: the whole input is refused
+            export_canonical(frame(record(7, comment_id="", **SINGLE)), include_single_review=True, today=TODAY)
 
     def test_tracked_locations_refused_including_traversal(self):
         from scripts.export_annotations import location_problem
-        for bad in (ROOT / "data" / ".." / "docs" / "x.csv", ROOT / "data" / "samples" / ".." / ".." / "x.csv",
-                    ROOT / "data" / "datasets" / ".." / ".." / "x.csv", ROOT / "data" / "samples" / "x.csv",
-                    ROOT / "data" / "samples" / "sub" / "x.csv", ROOT / "x.csv", ROOT / "data" / "samples",
-                    ROOT / "data", ROOT.parent / "x.csv", Path(tempfile.gettempdir()) / "x.csv"):
+        for bad in (data_dir() / ".." / "docs" / "x.csv", data_dir() / "samples" / ".." / ".." / "x.csv",
+                    data_dir() / "datasets" / ".." / ".." / "x.csv", data_dir() / "samples" / "x.csv",
+                    data_dir() / "samples" / "sub" / "x.csv", data_dir().parent / "x.csv", data_dir() / "samples",
+                    data_dir(), data_dir().parent.parent / "x.csv", Path(tempfile.gettempdir()) / "x.csv"):
             self.assertIsNotNone(location_problem(bad), bad)
-        for ok in (ROOT / "data" / "datasets" / "x.csv", ROOT / "data" / "other" / "deep" / "x.csv",
-                   ROOT / "data" / "samples" / ".." / "datasets" / "x.csv"):
+        for ok in (data_dir() / "datasets" / "x.csv", data_dir() / "other" / "deep" / "x.csv",
+                   data_dir() / "samples" / ".." / "datasets" / "x.csv"):
             self.assertIsNone(location_problem(ok), ok)
 
     def test_valid_export_into_data_datasets(self):
-        datasets = ROOT / "data" / "datasets"
+        datasets = data_dir() / "datasets"
         created = not datasets.exists()
         datasets.mkdir(exist_ok=True)
         try:
@@ -472,15 +616,17 @@ class ExportSafetyTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "case-insensitive paths are a Windows behaviour")
     def test_uppercase_path_components_refused(self):
         from scripts.export_annotations import location_problem
-        upper = Path(str(ROOT).upper()) / "DATA" / "SAMPLES" / "X.CSV"
+        upper = Path(str(data_dir().parent).upper()) / "DATA" / "SAMPLES" / "X.CSV"
         self.assertIsNotNone(location_problem(upper))
-        self.assertIsNotNone(location_problem(Path(str(ROOT).upper()) / "DOCS" / "X.CSV"))
+        self.assertIsNotNone(location_problem(Path(str(data_dir().parent).upper()) / "DOCS" / "X.CSV"))
 
     def test_link_inside_data_cannot_escape(self):
         from scripts.export_annotations import location_problem
         outside = tempfile.TemporaryDirectory(prefix="centi_outside_")  # outside the repository
         self.addCleanup(outside.cleanup)
-        for target in (ROOT / "docs", ROOT / "data" / "samples", Path(outside.name)):
+        docs = data_dir().parent / "docs"
+        docs.mkdir(exist_ok=True)
+        for target in (docs, data_dir() / "samples", Path(outside.name)):
             with self.subTest(target=target):
                 link = self.tmp / "link"  # inside data/, removed with self.tmp
                 try:

@@ -1,20 +1,13 @@
-"""Train the TF-IDF + Logistic Regression baseline on a training split and evaluate it.
+"""RETIRED baseline evaluator: it cannot protect held-out data. Use eval_pipeline.py instead.
 
-Usage:
-    python scripts/evaluate_baseline.py path/to/labelled.csv artifacts/evaluations/tfidf_logreg_run1
+run_evaluation() and the command line refuse every call before reading or writing anything.
+The module stays because other scripts import its report helpers (_round, _metrics_md).
 
-Splits the dataset 70/15/15 (stratified by label, seeded), trains on the training split only,
-reports validation metrics and the final held-out test metrics. The output folder must not
-exist yet; it receives evaluation.json, evaluation.md, split_assignments.csv and model/.
-Reports contain counts and metrics only, never comment text.
-
-Exit codes: 0 = report written, 1 = refused (data invalid, too small, cannot split, folder exists),
-2 = the file could not be read.
+Exit code: always 1 (refused).
 """
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 import os
@@ -33,9 +26,10 @@ from backend.app.services.evaluation import (  # noqa: E402
     SplitError, assess_adequacy, distributions, evaluate_predictions, split_dataset,
 )
 from scripts.validate_dataset import (  # noqa: E402
-    MIN_TRAINING_ROWS, SENTIMENT_LABELS, SUPPORTED_LANGUAGES, DatasetReadError, load_dataset, validate,
+    MIN_TRAINING_ROWS, SENTIMENT_LABELS, SUPPORTED_LANGUAGES, load_dataset, validate,
 )
 
+RETIRED = "evaluate_baseline.py is retired because it cannot protect held-out data. Use eval_pipeline.py instead."
 SMOKE_FILE = ROOT / "data" / "samples" / "smoke_test.csv"
 PIPELINE_TEST = "pipeline_test_only"
 ADEQUATE = "meets_minimum_size_heuristics"
@@ -71,7 +65,8 @@ def _round(value):
 
 def run_evaluation(csv_path: Path, output_dir: Path, seed: int = DEFAULT_SEED,
                    allow_small: bool = False) -> dict:
-    """Run split -> train -> evaluate -> write reports. Returns the JSON report."""
+    """Retired: always raises EvaluationRefused, before it touches either argument."""
+    raise EvaluationRefused(RETIRED)
     csv_path, output_dir = Path(csv_path), Path(output_dir)
     if csv_path.resolve() == SMOKE_FILE.resolve():
         raise EvaluationRefused("data/samples/smoke_test.csv is a smoke-test file and is never used for "
@@ -238,29 +233,9 @@ def render_markdown(r: dict) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
-    parser = argparse.ArgumentParser(description="Train on a training split and evaluate the TF-IDF baseline.")
-    parser.add_argument("csv_path", type=Path, help="labelled CSV: comment_id,text,language,sentiment")
-    parser.add_argument("output_dir", type=Path, help="new folder for the reports and model (must not exist)")
-    parser.add_argument("--seed", type=int, default=DEFAULT_SEED, help=f"split seed (default {DEFAULT_SEED})")
-    parser.add_argument("--allow-small", action="store_true",
-                        help=f"run with fewer than {MIN_TRAINING_ROWS} rows (pipeline testing only)")
-    args = parser.parse_args(argv)
-    try:
-        report = run_evaluation(args.csv_path, args.output_dir, seed=args.seed, allow_small=args.allow_small)
-    except DatasetReadError as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
-        return 2
-    except (EvaluationRefused, ValueError, FileExistsError) as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
-        return 1
-    test = report["test_metrics"]["overall"]
-    print(f"Status: {report['status']}")
-    print(f"Test accuracy {_fmt(test['accuracy'])}, macro F1 {_fmt(test['macro_f1'])} "
-          f"on {test['records']} held-out records")
-    print(f"Reports written to {args.output_dir}")
-    return 0
+    # No argument parsing: missing arguments or --help must show the reason too, not a usage message.
+    print(f"ERROR: {RETIRED}", file=sys.stderr)
+    return 1
 
 
 if __name__ == "__main__":

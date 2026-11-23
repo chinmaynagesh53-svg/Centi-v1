@@ -18,7 +18,8 @@ The worksheet holds source_file, comment_id, language, duplicate_warning, the or
 (copied exactly) and three blank columns for the reviewer: my_label, uncertain, review_notes.
 Source-provided labels (a canonical file's `sentiment`, or the label an importer kept in an
 annotation file's `notes`) and every other column (source references, annotators, statuses)
-are left out, so they cannot influence the review. Rejected records are left out.
+are left out, so they cannot influence the review. Rejected records are left out, and so are
+schema 3 records whose privacy review is not applied (anonymized not yes/not_needed).
 
 `compare` is read-only and refuses to run until the review is complete. It prints counts,
 comment IDs and labels only, never text.
@@ -29,9 +30,12 @@ uncertain exactly yes/no, one valid label when uncertain=no, none when uncertain
 refuses the whole transfer on any problem. With --write it creates a NEW file in the
 annotation template's columns: each source record unchanged except annotator_1, label_1,
 uncertain and notes (source file, duplicate warning and your review note are appended).
-review_status stays pending; adjudicator, adjudicated_label, permission and anonymisation are
+review_status stays pending; adjudicator, adjudicated_label and anonymisation are
 never set, so nothing is approved, rejected or resolved. Canonical sources (the pilot) carry
 no provenance: those fields stay blank and block approval until a person fills them in.
+create and transfer take schema 2 and schema 3 files (transfer keeps a schema 3 source schema 3 and
+never mixes it with other files); compare also reads historical schema 1 files but refuses schema 3:
+independent evaluation sources must never be compared with their source labels.
 Source files, the worksheet and existing outputs are never modified.
 
 Exit codes: 0 = done, 1 = refused (output exists or is outside data/, review incomplete,
@@ -51,12 +55,14 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))  # make `backend` and `scripts` importable
 
 from backend.app.services.annotation import (  # noqa: E402
-    ANNOTATION_COLUMNS, EXPLANATION_MARKER, PENDING, REJECTED, UNCERTAIN_VALUES, assess, has_explanation,
+    ANNOTATION_COLUMNS, ANNOTATION_SCHEMA_3, EXPLANATION_MARKER, PENDING, REJECTED, SCHEMA3_COLUMNS,
+    UNCERTAIN_VALUES, assess, bad_schema3_notes, has_explanation, schema_of,
 )
 from scripts.audit_cross_batch_duplicates import load_batch  # noqa: E402
+from scripts.consumed_registry import guarded_cli, load_checked, require_frame  # noqa: E402
 from scripts.export_annotations import location_problem, publish_csv  # noqa: E402
 from scripts.validate_dataset import (  # noqa: E402
-    REQUIRED_COLUMNS, SENTIMENT_LABELS, DatasetReadError, load_dataset,
+    REQUIRED_COLUMNS, SENTIMENT_LABELS, DatasetReadError,
 )
 
 WORKSHEET_COLUMNS = ["source_file", "comment_id", "language", "duplicate_warning", "text",
@@ -67,9 +73,12 @@ SOURCE_NOTE = re.compile(r"source-provided sentiment[^:]*:\s*(\S+)\s*$")
 
 
 def build_worksheet(batches: dict[str, pd.DataFrame]) -> pd.DataFrame:
-    """One row per non-rejected record; duplicate texts (in any file) are flagged on every copy."""
+    """One row per non-rejected, privacy-cleared record; duplicate texts (in any file) are flagged on every copy.
+
+    Duplicates are searched among those rows only, so a withheld record is never named in a warning.
+    """
     rows = pd.concat([b.assign(source_file=name) for name, b in batches.items()], ignore_index=True)
-    rows = rows[~rows["rejected"]].reset_index(drop=True)
+    rows = rows[~rows["rejected"] & rows["privacy_cleared"]].reset_index(drop=True)
     warning = pd.Series("", index=rows.index)
     for _, group in rows[rows["key"] != ""].groupby("key"):
         if len(group) > 1:
@@ -83,11 +92,14 @@ def build_worksheet(batches: dict[str, pd.DataFrame]) -> pd.DataFrame:
 
 def source_labels(path: Path) -> pd.DataFrame:
     """comment_id, original text and the unverified source label for one input file."""
-    df = load_dataset(path)
+    df = load_checked(path)
+    if schema_of(df.columns) == ANNOTATION_SCHEMA_3:  # checked first: nothing of the file is read further
+        raise DatasetReadError(f"{path.name}: schema 3 (independent evaluation source) files are never compared "
+                               "with source labels")
     if sorted(df.columns) == sorted(REQUIRED_COLUMNS):
         label = df["sentiment"].str.strip()
     else:
-        load_batch(path)  # same schema check as `create`; raises DatasetReadError
+        load_batch(path, historical=True)  # schema check (compare writes nothing); raises DatasetReadError
         label = df["notes"].str.extract(SOURCE_NOTE, expand=False).fillna("")
     return pd.DataFrame({"comment_id": df["comment_id"].str.strip(), "original": df["text"], "source": label})
 
@@ -136,16 +148,19 @@ PRIOR_REVIEW = ["annotator_1", "label_1", "annotator_2", "label_2", "uncertain",
 def annotation_rows(name: str, raw: pd.DataFrame) -> pd.DataFrame:
     """Every record of one source file in the annotation template's columns, nothing invented.
 
-    Annotation files are copied as they are. Canonical files (comment_id,text,language,sentiment)
-    have no provenance, permission or anonymisation: those stay blank (which blocks approval)
+    Annotation files (schema 2 or 3) are copied as they are, in their own schema. Canonical files (comment_id,text,language,sentiment)
+    have no provenance or anonymisation: those stay blank (which blocks approval)
     and the unverified source label is kept in notes, as the batch importer does.
     """
     if sorted(raw.columns) != sorted(REQUIRED_COLUMNS):
-        return raw[ANNOTATION_COLUMNS].copy()
+        schema = schema_of(raw.columns)
+        if schema is None:  # selecting columns would silently convert it
+            raise DatasetReadError(f"{name}: only canonical or schema 2/3 annotation files can be transferred")
+        return raw[SCHEMA3_COLUMNS if schema == ANNOTATION_SCHEMA_3 else ANNOTATION_COLUMNS].copy()
     rows = pd.DataFrame("", index=raw.index, columns=ANNOTATION_COLUMNS)
     rows[["comment_id", "text", "language"]] = raw[["comment_id", "text", "language"]]
     rows["review_status"] = PENDING
-    rows["notes"] = ("canonical source: no provenance, permission or anonymisation recorded, fill these in "
+    rows["notes"] = ("canonical source: no provenance or anonymisation recorded, fill these in "
                      "before approval; source-provided sentiment (unverified, not an annotation): "
                      + raw["sentiment"].str.strip())
     return rows
@@ -163,9 +178,15 @@ def transfer(sheet: pd.DataFrame, sources: dict[str, tuple[pd.DataFrame, pd.Data
     if sheet.empty:
         return ["the worksheet has no rows"], pd.DataFrame()
     expected = build_worksheet({n: b for n, (b, _) in sources.items()})
-    originals = pd.concat([annotation_rows(n, raw).assign(source_file=n, key_id=raw["comment_id"].str.strip())
-                           for n, (_, raw) in sources.items()], ignore_index=True)
-    originals = originals[originals["review_status"].str.strip() != REJECTED].reset_index(drop=True)
+    parts = [annotation_rows(n, raw) for n, (_, raw) in sources.items()]
+    columns = list(parts[0].columns)
+    if any(list(p.columns) != columns for p in parts):  # one working file has one schema
+        raise DatasetReadError("schema 3 files can only be transferred together with other schema 3 files")
+    originals = pd.concat([p.assign(source_file=n, key_id=raw["comment_id"].str.strip(),
+                                    cleared=b["privacy_cleared"].to_numpy())
+                           for p, (n, (b, raw)) in zip(parts, sources.items())], ignore_index=True)
+    originals = originals[(originals["review_status"].str.strip() != REJECTED)
+                          & originals["cleared"]].reset_index(drop=True)
     if originals["key_id"].tolist() != expected["comment_id"].tolist():  # same files, same filter
         raise ValueError("internal error: source records and expected worksheet rows are misaligned")
     originals["duplicate_warning"] = expected["duplicate_warning"]
@@ -186,6 +207,8 @@ def transfer(sheet: pd.DataFrame, sources: dict[str, tuple[pd.DataFrame, pd.Data
     for problem, mask in (
         (f"notes contain '{EXPLANATION_MARKER}' (only the adjudicator adds that, in the working file, "
          "after the transfer)", notes.str.contains(EXPLANATION_MARKER, case=False, regex=False)),
+        ("schema 3: notes would break the notes rule (no '|' and no 'source' in review_notes)",
+         bad_schema3_notes(notes) if columns == SCHEMA3_COLUMNS else pd.Series(False, index=m.index)),
         ("missing comment_id", ids.str.strip() == ""),
         ("appears more than once in the worksheet", repeated),
         ("comment_id used in more than one source file (ambiguous in one working file)",
@@ -208,7 +231,7 @@ def transfer(sheet: pd.DataFrame, sources: dict[str, tuple[pd.DataFrame, pd.Data
     if refusals:
         return refusals, pd.DataFrame()
 
-    out = m[[f"o_{c}" for c in ANNOTATION_COLUMNS]].set_axis(ANNOTATION_COLUMNS, axis=1)
+    out = m[[f"o_{c}" for c in columns]].set_axis(columns, axis=1)
     out["annotator_1"], out["label_1"], out["uncertain"] = annotator, mine, unsure
     out["notes"] = notes
     if has_explanation(out["notes"]).any():  # the refusal above makes this impossible
@@ -224,6 +247,7 @@ def _load_inputs(files: list[Path], loader) -> dict[str, pd.DataFrame]:
     return {p.name: loader(p) for p in files}
 
 
+@guarded_cli
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
@@ -248,7 +272,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"ERROR: {problem}", file=sys.stderr)
             return 1
         try:
-            sheet = build_worksheet(_load_inputs(args.files, load_batch))
+            batches = _load_inputs(args.files, lambda p: require_frame(load_batch(p)))
+            sheet = build_worksheet(batches)
         except DatasetReadError as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
             return 2
@@ -265,12 +290,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Created {args.worksheet}: {len(sheet)} rows, {int(dups.sum())} flagged as unresolved duplicates")
         for name in sorted(sheet["source_file"].unique()):
             print(f"  {name}: {int((sheet['source_file'] == name).sum())} rows")
+        withheld = sum(int((~b["rejected"] & ~b["privacy_cleared"]).sum()) for b in batches.values())
+        print(f"Withheld until their privacy review is applied (schema 3, anonymized not yes/not_needed): {withheld}")
         print("Source labels are not in the worksheet. Fill my_label / uncertain / review_notes only.")
         return 0
 
     try:
         sources = _load_inputs(args.files, source_labels)
-        refusals, result = compare(load_dataset(args.worksheet), sources)
+        refusals, result = compare(load_checked(args.worksheet), sources)
     except DatasetReadError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
@@ -302,8 +329,8 @@ def _run_transfer(args) -> int:
             print(f"ERROR: {problem}", file=sys.stderr)
             return 1
     try:
-        sources = _load_inputs(args.files, lambda p: (load_batch(p), load_dataset(p)))
-        refusals, out = transfer(load_dataset(args.worksheet), sources, annotator)
+        sources = _load_inputs(args.files, lambda p: (load_batch(p), load_checked(p)))
+        refusals, out = transfer(load_checked(args.worksheet), sources, annotator)
     except DatasetReadError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
@@ -323,12 +350,12 @@ def _run_transfer(args) -> int:
     print(f"Uncertain (no label, stays unresolved): {int(unsure.sum())}")
     print(f"Unresolved duplicate rows (both copies kept, warning copied to notes): {int(flagged.sum())}")
     print("Nothing is approved or rejected: review_status stays pending; adjudicator, adjudicated_label, "
-          "permission and anonymisation are untouched.")
+          "provenance and anonymisation are untouched.")
     if not args.write:
         print("\nDRY RUN: nothing written. Add --write OUTPUT to create the working file.")
         return 0
     try:
-        publish_csv(out, args.write, check=lambda df: [] if list(df.columns) == ANNOTATION_COLUMNS
+        publish_csv(out, args.write, check=lambda df: [] if list(df.columns) in (ANNOTATION_COLUMNS, SCHEMA3_COLUMNS)
                     else ["unexpected working-file columns"])
     except FileExistsError:
         print(f"ERROR: output already exists, nothing written: {args.write}", file=sys.stderr)

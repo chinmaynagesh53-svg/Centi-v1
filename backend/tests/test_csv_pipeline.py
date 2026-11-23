@@ -6,16 +6,22 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import pandas as pd
 
+from backend.app.models.tfidf_baseline import TfidfBaseline, build_pipeline
 from backend.app.schemas.sentiment import OUTPUT_COLUMNS, Prediction
+from backend.app.services.annotation import DATA_USE_NOTICE
 from backend.app.services.csv_pipeline import classify_frame, process_csv
 from backend.app.services.ingestion import IngestionError, ingest_csv
+from scripts import eval_pipeline as ep, train_baseline
 from synthetic_data import training_frame
 
 ROOT = Path(__file__).resolve().parents[2]
 SMOKE = ROOT / "data" / "samples" / "smoke_test.csv"
+# model_info as load_model returns it, for tests that replace the loader with a stand-in model
+FAKE_INFO = {"model_type": "tfidf", "weights_sha256": "0" * 64, "production": False, "provenance": None}
 
 
 class LookupClassifier:
@@ -65,7 +71,8 @@ class CsvPipelineTests(unittest.TestCase):
         out = pd.read_csv(out_path, dtype=str, keep_default_na=False, encoding="utf-8-sig")
 
         # Every record once, original columns and values untouched, in order.
-        self.assertEqual(list(out.columns), list(source.columns) + OUTPUT_COLUMNS)
+        self.assertEqual(list(out.columns), list(source.columns) + OUTPUT_COLUMNS + ["data_use_notice"])
+        self.assertEqual(out["data_use_notice"].tolist(), [DATA_USE_NOTICE] * len(out))  # every row, invalid ones too
         pd.testing.assert_frame_equal(out[source.columns], source)
         self.assertEqual(summary["rows"], 18)
         self.assertEqual((summary["classified"], summary["invalid"]), (16, 2))
@@ -94,6 +101,13 @@ class CsvPipelineTests(unittest.TestCase):
         self.assertTrue((mixed["breakdown_status"] == "unavailable").all())
         self.assertTrue((mixed["sentiment_breakdown"] == "").all())
 
+    def test_input_with_notice_column_is_refused_like_other_output_columns(self):
+        clash = self.tmp / "clash.csv"
+        clash.write_text("comment_id,text,language,data_use_notice\n1,good,en,mine\n", encoding="utf-8")
+        with self.assertRaisesRegex(IngestionError, r"output column\(s\) \['data_use_notice'\]"):
+            process_csv(clash, self.tmp / "o.csv", LookupClassifier())
+        self.assertFalse((self.tmp / "o.csv").exists())
+
     def test_refuses_to_overwrite(self):
         with self.assertRaisesRegex(IngestionError, "different from the input"):
             process_csv(self.input, self.input, LookupClassifier())
@@ -110,26 +124,44 @@ class CsvPipelineTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             classify_frame(ingest_csv(SMOKE), Broken())
 
-    def test_command_line_train_and_classify(self):
+    def test_train_baseline_main_refuses_before_reading_or_fitting(self):
+        for argv in ([], ["--help"], ["in.csv", "out"], ["in.csv", "out", "--allow-small"]):
+            blocked = mock.Mock(side_effect=AssertionError("side effect before refusal"))
+            with mock.patch.object(train_baseline, "load_dataset", blocked), \
+                    mock.patch.object(TfidfBaseline, "train", blocked):
+                self.assertEqual(train_baseline.main(argv), 1)
+            blocked.assert_not_called()
+
+    def test_command_line_training_is_blocked_and_classify_works(self):
         train_csv, model_dir, out_csv = self.tmp / "train.csv", self.tmp / "model", self.tmp / "out.csv"
-        training_frame().to_csv(train_csv, index=False, encoding="utf-8")
         py = sys.executable
 
-        refused = subprocess.run([py, "scripts/train_baseline.py", str(train_csv), str(model_dir)],
-                                 cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+        for args in ([], ["--help"], [str(train_csv), str(model_dir), "--allow-small"]):  # train_csv doesn't exist
+            refused = subprocess.run([py, "scripts/train_baseline.py", *args],
+                                     cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual((refused.returncode, refused.stderr), (1, f"REFUSED: {ep.TRAINING_BLOCKED}\n"))
+            self.assertFalse(model_dir.exists())
+        frame = training_frame()
+        pipeline = build_pipeline().fit(frame["text"].tolist(), frame["sentiment"].tolist())
+        TfidfBaseline(pipeline).save(model_dir, training_rows=len(frame))  # synthetic fixture model
+
+        cmd = [py, "scripts/classify_csv.py", str(self.input), str(out_csv), "--model-type", "tfidf",
+               "--model-dir", str(model_dir)]
+        # A model saved like this has no training provenance, so a production run is refused and writes nothing
+        refused = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(refused.returncode, 1)
-        self.assertIn("smoke-test", refused.stderr)
+        self.assertIn("not_production (provenance_missing)", refused.stderr)
+        self.assertFalse(out_csv.exists())
 
-        trained = subprocess.run([py, "scripts/train_baseline.py", str(train_csv), str(model_dir), "--allow-small"],
-                                 cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
-        self.assertEqual(trained.returncode, 0, trained.stderr)
-
-        run = subprocess.run([py, "scripts/classify_csv.py", str(self.input), str(out_csv), "--model-dir", str(model_dir)],
-                             cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+        run = subprocess.run(cmd + ["--research"], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(run.returncode, 0, run.stderr)
         summary = json.loads(run.stdout)
         self.assertEqual((summary["rows"], summary["classified"], summary["invalid"]), (18, 16, 2))
+        self.assertIs(summary["model"]["production"], False)
+        self.assertEqual(summary["model"]["model_name"], "tfidf_logreg")
+        self.assertEqual(len(summary["model"]["weights_sha256"]), 64)
         self.assertEqual(len(pd.read_csv(out_csv, dtype=str, encoding="utf-8-sig")), 18)
+        self.assertIn('"event": "run_finished"', run.stderr)
 
 
 class KeywordClassifier:
@@ -260,8 +292,9 @@ class RowOutcomeTests(unittest.TestCase):
         class Short:
             def predict(self, texts):
                 return []
-        with mock.patch.object(classify_csv.TfidfBaseline, "load", return_value=Short()):
-            code = classify_csv.main([str(self.input), str(self.tmp / "o.csv"), "--model-dir", "x"])
+        with mock.patch.object(classify_csv, "load_model", return_value=(Short(), FAKE_INFO)):
+            code = classify_csv.main([str(self.input), str(self.tmp / "o.csv"), "--model-type", "tfidf",
+                                      "--model-dir", "x"])
         self.assertEqual(code, 1)
 
     def test_command_line_exit_3_when_nothing_classified(self):
@@ -282,12 +315,14 @@ class RowOutcomeTests(unittest.TestCase):
         ]
         for i, (src, model, want_code, want_classified) in enumerate(cases):
             out_path, stdout = self.tmp / f"o{i}.csv", io.StringIO()
-            with mock.patch.object(classify_csv.TfidfBaseline, "load", return_value=model), \
+            with mock.patch.object(classify_csv, "load_model", return_value=(model, FAKE_INFO)), \
                     contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(io.StringIO()):
-                code = classify_csv.main([str(src), str(out_path), "--model-dir", "x"])
+                code = classify_csv.main([str(src), str(out_path), "--model-type", "tfidf", "--model-dir", "x"])
             self.assertEqual(code, want_code, src.name)
             self.assertTrue(out_path.exists())  # output and summary are kept either way
-            self.assertEqual(json.loads(stdout.getvalue())["classified"], want_classified)
+            printed = json.loads(stdout.getvalue())
+            self.assertEqual(printed["classified"], want_classified)
+            self.assertEqual(printed["data_use_notice"], DATA_USE_NOTICE)
 
 
 if __name__ == "__main__":

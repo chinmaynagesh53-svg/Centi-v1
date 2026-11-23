@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from backend.app.models.tfidf_baseline import TRAINING_BLOCKED
 from backend.app.schemas.sentiment import Prediction
 from scripts.validate_dataset import SENTIMENT_LABELS, validate
 
@@ -34,6 +35,14 @@ EVAL_BATCH_SIZE = 16
 
 def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+class CheckpointError(ValueError):
+    """A saved model was refused. `code` is a stable reason code; the message never quotes comment text."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
 
 
 def load_base():
@@ -55,6 +64,7 @@ class XlmRoberta:
     @classmethod
     def train(cls, df: pd.DataFrame, config: dict | None = None) -> "XlmRoberta":
         """Fine-tune on a labelled dataset. Refuses invalid data, a missing label or too little memory."""
+        raise RuntimeError(TRAINING_BLOCKED)
         import psutil
         import torch
         from sklearn.model_selection import train_test_split
@@ -78,7 +88,7 @@ class XlmRoberta:
         tok, model, revision = load_base()
         if cfg["freeze_word_embeddings"]:  # most parameters; freezing keeps optimiser memory ~2 GB lower
             model.roberta.embeddings.word_embeddings.weight.requires_grad_(False)
-        self = cls(tok, model, {})
+        self = cls(tok, model, {"config": cfg})  # predict() during training reads max_length from here
         y = torch.tensor([SENTIMENT_LABELS.index(s) for s in tr["sentiment"]])
         loss_fn = torch.nn.CrossEntropyLoss(weight=len(y) / (4 * torch.bincount(y, minlength=4).float()))
         bs, epochs = cfg["batch_size"], cfg["epochs"]
@@ -111,7 +121,8 @@ class XlmRoberta:
         return self
 
     def _encode(self, texts: list[str]):
-        return self.tokenizer(texts, truncation=True, max_length=CONFIG["max_length"], padding=True,
+        # the checkpoint's own setting, not the module default: a model trained with another length keeps it
+        return self.tokenizer(texts, truncation=True, max_length=self.info["config"]["max_length"], padding=True,
                               return_tensors="pt")
 
     def predict(self, texts: list[str]) -> list[Prediction]:
@@ -153,22 +164,42 @@ class XlmRoberta:
 
     @classmethod
     def load(cls, directory: Path) -> "XlmRoberta":
-        """Load a model saved by save(); refuses a changed, missing or extra file, or other labels."""
+        """Load a model saved by save(). Refuses (CheckpointError) a changed, missing or extra file, other library
+        versions, a missing max_length, weights the checkpoint does not contain, or other labels. Never downloads."""
+        import torch
+        import transformers
         from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
         directory = Path(directory)
         metadata = json.loads((directory / METADATA_FILE).read_text(encoding="utf-8"))
         if metadata.get("model") != MODEL_NAME:
-            raise ValueError(f"{directory} does not contain a {MODEL_NAME} model")
+            raise CheckpointError("model_type_mismatch", f"{directory} does not contain a {MODEL_NAME} model")
         files = metadata.get("files") or {}
         # an extra file (e.g. pytorch_model.bin, added_tokens.json) could change what transformers loads;
         # training_provenance.json is written beside the model by eval_pipeline.py and never read by transformers
         present = {p.name for p in directory.iterdir()} - {METADATA_FILE, "training_provenance.json"}
         if WEIGHTS_FILE not in files or present != set(files) or files[WEIGHTS_FILE] != metadata.get("sha256"):
-            raise ValueError("model files do not match the ones listed in its metadata; refusing to load")
+            raise CheckpointError("files_mismatch",
+                                  "model files do not match the ones listed in its metadata; refusing to load")
         if changed := [n for n, sha in files.items() if _sha256(directory / n) != sha]:
-            raise ValueError(f"model file(s) {changed} do not match their metadata hash; refusing to load")
-        model = AutoModelForSequenceClassification.from_pretrained(directory, local_files_only=True)
+            raise CheckpointError("hash_mismatch",
+                                  f"model file(s) {changed} do not match their metadata hash; refusing to load")
+        # same rule as TF-IDF's scikit-learn check: another version may load the weights differently
+        for lib, installed in (("torch", torch.__version__), ("transformers", transformers.__version__)):
+            if metadata.get(f"{lib}_version") != installed:
+                raise CheckpointError("library_version_mismatch",
+                                      f"model was saved with {lib} {metadata.get(f'{lib}_version')}, "
+                                      f"installed is {installed}; install that version or retrain")
+        max_length = (metadata.get("config") or {}).get("max_length")
+        if not isinstance(max_length, int) or isinstance(max_length, bool) or max_length < 1:
+            raise CheckpointError("config_invalid", "metadata has no valid config.max_length; refusing to load")
+        model, info = AutoModelForSequenceClassification.from_pretrained(
+            directory, local_files_only=True, output_loading_info=True)
+        # transformers fills missing or wrongly shaped weights with random values and only warns
+        if info.get("missing_keys") or info.get("mismatched_keys"):
+            raise CheckpointError("weights_incomplete",
+                                  "checkpoint lacks trained weights for part of the model (they would be random); "
+                                  "refusing to load")
         if [model.config.id2label[i] for i in range(4)] != SENTIMENT_LABELS:
-            raise ValueError("Loaded model does not predict exactly the four sentiment labels")
+            raise CheckpointError("labels_mismatch", "Loaded model does not predict exactly the four sentiment labels")
         return cls(AutoTokenizer.from_pretrained(directory, local_files_only=True), model, metadata)

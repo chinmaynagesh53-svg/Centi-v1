@@ -34,6 +34,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))  # make `backend` and `scripts` importable
 
 from backend.app.services.annotation import ANNOTATION_COLUMNS, PENDING, assess  # noqa: E402
+from scripts import consumed_registry as cr  # noqa: E402
 from scripts.export_annotations import location_problem, publish_csv  # noqa: E402
 from scripts.import_twitter_reviews import LABELS, LANGUAGES, SourceReadError  # noqa: E402
 from scripts.validate_dataset import DatasetReadError  # noqa: E402
@@ -43,7 +44,7 @@ DATE_COL, LINK_COL = "Date", "Link"
 SOURCE_COLUMNS = [ID_COL, LANG_COL, LABEL_COL, TEXT_COL, "Posted by", DATE_COL, LINK_COL]
 ID_PREFIX = "TWX196"
 PROVENANCE = {"source_category": "Twitter/X", "collection_method": "user-provided CSV import",
-              "permission_status": "granted", "anonymized": "no"}
+              "anonymized": "no"}
 STATUS_LINK = re.compile(r"https://(?:www\.|mobile\.)?(?:x|twitter)\.com/[A-Za-z0-9_]{1,15}/status/(\d{1,20})/?")
 
 
@@ -60,6 +61,7 @@ def parse_date(value: str) -> str | None:
 
 def convert(path: Path) -> tuple[pd.DataFrame, list[str]]:
     """Return (annotation frame, row errors). Errors name CSV lines and source IDs, never text."""
+    cr.load()  # refuse before the source is read
     try:
         with open(path, encoding="utf-8-sig", newline="") as f:  # utf-8-sig: BOM optional
             reader = csv.DictReader(f, strict=True)
@@ -107,7 +109,10 @@ def convert(path: Path) -> tuple[pd.DataFrame, list[str]]:
         raise SourceReadError(f"Malformed CSV: {exc}") from None
     except OSError as exc:
         raise SourceReadError(f"Cannot read file: {exc}") from None
-    return pd.DataFrame(rows, columns=ANNOTATION_COLUMNS, dtype=str), errors
+    df = pd.DataFrame(rows, columns=ANNOTATION_COLUMNS, dtype=str)
+    if not errors:  # a source with errors is refused whole anyway
+        cr.require_frame(df)
+    return df, errors
 
 
 def workflow_problems(df: pd.DataFrame) -> list[str]:
@@ -117,6 +122,7 @@ def workflow_problems(df: pd.DataFrame) -> list[str]:
     return [f"{i['record']}: {i['problem']}" for i in assess(df)[1]]
 
 
+@cr.guarded_cli
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")

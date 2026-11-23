@@ -79,16 +79,21 @@ class TraceTests(unittest.TestCase):
             self.assertEqual(before, [hashlib.sha256(p.read_bytes()).hexdigest() for p in paths])
 
 
+class HistoricalSchemaTests(unittest.TestCase):
+    def test_schema_1_files_still_trace(self):
+        old = frame(record(1, notes="from old.csv")).assign(permission_status="pending")
+        self.assertEqual(trace(old, {"old.csv": old}), {})
+        self.assertEqual(trace(old[ANNOTATION_COLUMNS], {"old.csv": old}), {})
+
+
 class MessageTests(unittest.TestCase):
     def test_blank_required_values_say_missing_and_list_accepted_values(self):
-        _, issues = assess(frame(record(1, permission_status="", anonymized=""), record(2, label_1="good")),
+        _, issues = assess(frame(record(1, anonymized=""), record(2, label_1="good")),
                            today=TODAY)
         p = {f"{i['record']}: {i['problem']}" for i in issues}
-        self.assertIn("syn-0001: missing permission_status (use one of: granted, licensed, pending, unknown, "
-                      "denied)", p)
         self.assertIn("syn-0001: missing anonymized (use one of: yes, not_needed, no)", p)
         self.assertIn("syn-0002: invalid label_1 (use one of: positive, negative, neutral, mixed)", p)
-        self.assertFalse(any("invalid permission_status" in x for x in p))
+        self.assertFalse(any("invalid anonymized" in x for x in p))
 
 
 if __name__ == "__main__":

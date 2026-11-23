@@ -1,10 +1,5 @@
-"""M10: paired error analysis of the M9 models, plus optional repeated-seed runs. IDs only, never text.
-
-Stages (all outputs go under artifacts/, which is gitignored; nothing is overwritten):
-  seeds  OUT   rerun the unchanged M9 pipeline (same 196 records, same config) with other seeds
-  report OUT   paired comparison of the M9 predictions (+ seed runs if present) and the Markdown report
-
-M9 artifacts are only read. Their hashes are recorded before and checked after.
+"""RETIRED M10: paired error analysis of the M9 models. The command line, main() and every stage refuse
+before reading or writing.
 """
 import argparse
 import hashlib
@@ -31,10 +26,12 @@ SEED_RUNS = [(42, 1), (1, 1), (2, 2)]
 
 
 def m9_hashes() -> dict:
+    raise m9.EvaluationRefused(m9.RETIRED)
     return {str(p.relative_to(M9)).replace("\\", "/"): m9.sha256(p) for p in sorted(M9.rglob("*")) if p.is_file()}
 
 
 def stage_seeds(out: Path) -> None:
+    raise m9.EvaluationRefused(m9.RETIRED)
     runs = out / "seed_runs"
     runs.mkdir(parents=True, exist_ok=True)
     for split_seed, train_seed in SEED_RUNS:
@@ -51,6 +48,7 @@ def stage_seeds(out: Path) -> None:
 
 def load_preds(folder: Path) -> pd.DataFrame:
     """Test-split predictions of both models, joined on comment_id (validated to be the same ID set)."""
+    raise m9.EvaluationRefused(m9.RETIRED)
     t = {k: pd.read_csv(folder / f"predictions_{k}.csv", dtype=str, keep_default_na=False) for k in MODELS}
     for k in MODELS:
         t[k] = t[k][t[k]["split"] == "test"].set_index("comment_id")
@@ -97,6 +95,7 @@ def per_group(p: pd.DataFrame, col: str, groups: list[str]) -> list[dict]:
 
 
 def class_metrics(p: pd.DataFrame) -> tuple[list[dict], dict]:
+    raise m9.EvaluationRefused(m9.RETIRED)
     df = p[["sentiment", "language"]]
     ev = {k: evaluate_predictions(df, p[k].tolist())["overall"] for k in MODELS}
     rows = []
@@ -112,6 +111,7 @@ def class_metrics(p: pd.DataFrame) -> tuple[list[dict], dict]:
 
 
 def seed_summary(out: Path) -> list[dict]:
+    raise m9.EvaluationRefused(m9.RETIRED)
     rows = []
     runs = [("M9 (reference)", 42, 42, M9)] + [
         (f"split{s}_train{t}", s, t, out / "seed_runs" / f"split{s}_train{t}") for s, t in SEED_RUNS]
@@ -203,6 +203,7 @@ REPORT_FILES = ["record_outcomes.csv", "per_class_comparison.csv", "per_language
 
 
 def stage_report(out: Path) -> None:
+    raise m9.EvaluationRefused(m9.RETIRED)
     existing = [f for f in REPORT_FILES if (out / f).exists()]
     if existing:  # checked before anything is written, so a rerun never overwrites part of a report
         sys.exit(f"ERROR: report file(s) already exist in {out}: {existing}; choose a new folder")
@@ -301,6 +302,7 @@ def seed_findings(done: list[dict]) -> list[str]:
 
 
 def main() -> None:
+    raise m9.EvaluationRefused(m9.RETIRED)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -314,4 +316,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(f"ERROR: {m9.RETIRED}")  # before argument parsing, so --help shows the reason too

@@ -6,8 +6,12 @@ Usage:
 
 Writes comment_id,text,language,sentiment (sentiment = adjudicated label) for records that
 are approved and pass every check. Text is copied exactly. Single-reviewed records are left
-out unless --include-single-reviewed is given. The output file must not exist yet and must
+out unless --include-single-reviewed is given. The data-use notice is printed (the CSV's columns are
+fixed). The output file must not exist yet and must
 resolve to a location under this repository's data/ folder (Git-ignored), never data/samples/.
+
+It refuses the whole file if any record is consumed, and every file until the consumed registry is
+activated (docs/decisions/consumed_registry.md).
 
 Exit codes: 0 = exported, 1 = refused (nothing approved, output exists or is in a
 tracked location, missing columns), 2 = the file could not be read.
@@ -28,8 +32,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))  # make `backend` and `scripts` importable
 
 from backend.app.services.annotation import (  # noqa: E402
-    AnnotationFileError, assess, export_canonical,
+    ANNOTATION_SCHEMA_3, DATA_USE_NOTICE, AnnotationFileError, assess, export_canonical, schema_of,
 )
+from scripts import consumed_registry as cr  # noqa: E402
 from scripts.validate_dataset import DatasetReadError, load_dataset, validate  # noqa: E402
 
 
@@ -61,8 +66,10 @@ def publish_csv(out: pd.DataFrame, dest: Path,
     to dest. os.link refuses an existing dest (also one created after the earlier existence
     check) and is atomic on NTFS and POSIX file systems. Where hard links are unsupported
     it raises OSError instead of falling back to a non-atomic copy. The temporary file is
-    always removed. Raises OSError or ValueError on any failure.
+    always removed. Raises OSError or ValueError on any failure, and cr.ConsumedGuardError before
+    publishing if a record is consumed or the registry is not activated.
     """
+    cr.require_frame(out)
     dest.parent.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(prefix=f".{dest.name}.", suffix=".tmp.csv", dir=dest.parent)
     tmp = Path(name)
@@ -79,11 +86,13 @@ def publish_csv(out: pd.DataFrame, dest: Path,
             raise ValueError("written file failed validation: " + "; ".join(errors))
         if problem := location_problem(dest):  # re-check: the folder may have changed since main()
             raise ValueError(problem)
+        cr.require_frame(written)  # again, on what is published: the registry may have changed meanwhile
         os.link(tmp, dest)
     finally:
         tmp.unlink(missing_ok=True)
 
 
+@cr.guarded_cli
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
@@ -101,9 +110,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: {problem}", file=sys.stderr)
         return 1
     try:
-        df = load_dataset(args.workfile)
+        df, source_sha = cr.read_checked(args.workfile)
+        if schema_of(df.columns) == ANNOTATION_SCHEMA_3:
+            raise ValueError(f"{ANNOTATION_SCHEMA_3} files hold evaluation sources only and are never exported "
+                             "for training")
         state, issues = assess(df)
         out = export_canonical(df, include_single_review=args.include_single_reviewed)
+        cr.require_distinct(out["comment_id"], out["text"])
     except DatasetReadError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
@@ -123,6 +136,7 @@ def main(argv: list[str] | None = None) -> int:
         print("ERROR: no records to export; nothing written", file=sys.stderr)
         return 1
 
+    cr.require_unchanged(args.workfile, source_sha)
     try:
         publish_csv(out, args.output)
     except FileExistsError:
@@ -132,6 +146,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: export failed, no output file created: {exc}", file=sys.stderr)
         return 1
     print(f"Exported {len(out)} records to {args.output}")
+    print(DATA_USE_NOTICE)
     print("Next: validate it with scripts/validate_dataset.py before any evaluation.")
     return 0
 

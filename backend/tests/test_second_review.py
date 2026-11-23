@@ -7,8 +7,13 @@ from pathlib import Path
 
 from backend.app.services.annotation import assess
 from backend.tests.test_annotation import data_tempdir, frame, record
+from backend.tests.registry_sandbox import sandbox
 from scripts import second_review as sr
 from scripts.validate_dataset import load_dataset
+
+
+def setUpModule():
+    unittest.enterModuleContext(sandbox())
 
 
 def first_reviewed(i, **kw):
@@ -36,7 +41,7 @@ class SecondReviewTests(unittest.TestCase):
         self.assertEqual(self.sheet["comment_id"].tolist(), ["syn-0001", "syn-0002", "syn-0003"])
         self.assertEqual(set(self.sheet["source_file"]), {"batch.csv"})  # source reference kept
         blob = self.sheet.to_csv()
-        for hidden in ("mixed", "negative", "A1", "source-provided", "pending"):
+        for hidden in ("mixed", "negative", "FICTIONAL-PERSON-01", "source-provided", "pending"):
             self.assertNotIn(hidden, blob)
         self.assertTrue((self.sheet[["my_label", "uncertain", "review_notes"]] == "").all().all())
 
@@ -58,6 +63,21 @@ class SecondReviewTests(unittest.TestCase):
         self.assertEqual((result["agree"], result["disagree"]), (2, 1))  # incl. record 5
         self.assertEqual(result["disagreements"], ["syn-0002: label_1 negative, label_2 positive (NEEDS ADJUDICATION)"])
 
+    def test_uncertain_second_reviewer_is_recorded_not_resolved(self):
+        s = self.filled()
+        s.loc[0, ["my_label", "uncertain"]] = ["", "yes"]
+        refusals, out = sr.transfer(s, self.work, "B2", "s2.csv")
+        self.assertEqual(refusals, [])
+        row, before = out.set_index("comment_id").loc["syn-0001"], self.work.set_index("comment_id").loc["syn-0001"]
+        self.assertEqual(row[["annotator_2", "label_2", "uncertain"]].tolist(), ["B2", "", "yes"])
+        for col in ("label_1", "review_status", "adjudicator", "adjudicated_label"):
+            self.assertEqual(row[col], before[col], col)
+        state, _ = assess(out)
+        self.assertFalse(state.loc[0, "approved"] or state.loc[0, "double_reviewed"])
+        result = sr.compare(out)
+        self.assertEqual(result["second_reviewer_uncertain"], ["syn-0001"])
+        self.assertNotIn("syn-0001", " ".join(result["disagreements"]))
+
     def test_records_without_privacy_review_never_reach_the_second_annotator(self):
         work = self.work.copy()
         work.loc[0, "anonymized"], work.loc[1, "anonymized"] = "no", ""  # not yet privacy-reviewed
@@ -68,7 +88,7 @@ class SecondReviewTests(unittest.TestCase):
         self.assertTrue(out.empty)
 
     def test_same_person_is_refused(self):
-        refusals, out = sr.transfer(self.filled(), self.work, " a1 ", "s2.csv")
+        refusals, out = sr.transfer(self.filled(), self.work, " fictional-person-01 ", "s2.csv")
         self.assertTrue(any("same person as annotator_1" in r for r in refusals))
         self.assertTrue(out.empty)
 
@@ -94,6 +114,43 @@ class SecondReviewTests(unittest.TestCase):
         self.assertTrue(any("already has a second review" in r for r in refusals))
         self.assertEqual(len(sheet), 3)
 
+    def test_language_filter_keeps_eligibility_and_blindness(self):
+        work = frame(first_reviewed(1), first_reviewed(2, language="es"), first_reviewed(3, language="hi"),
+                     first_reviewed(4, review_status="rejected"), first_reviewed(5, anonymized="no"),
+                     record(6), first_reviewed(7, label_1="negative"), first_reviewed(8, language="es"))
+        before = work.copy()
+        everything = sr.build_sheet(work)
+        english = sr.build_sheet(work, "en")
+        self.assertTrue(work.equals(before))  # source untouched
+        self.assertEqual(everything["comment_id"].tolist(), ["syn-0001", "syn-0002", "syn-0003", "syn-0007", "syn-0008"])
+        self.assertEqual(english["comment_id"].tolist(), ["syn-0001", "syn-0007"])  # rejected/uncleared/reviewed still out
+        self.assertEqual(set(english["language"]), {"en"})
+        self.assertTrue(english.equals(everything[everything["language"] == "en"].reset_index(drop=True)))
+        self.assertEqual(list(english.columns), sr.SHEET_COLUMNS)
+        self.assertTrue((english[["my_label", "uncertain", "review_notes"]] == "").all().all())
+        self.assertEqual(sr.build_sheet(work, "es")["comment_id"].tolist(), ["syn-0002", "syn-0008"])
+
+    def test_cli_language_option(self):
+        tmp = data_tempdir()
+        self.addCleanup(tmp.cleanup)
+        d = Path(tmp.name)
+        work = d / "work.csv"
+        frame(first_reviewed(1), first_reviewed(2, language="es"), first_reviewed(3, language="hi")).to_csv(
+            work, index=False, encoding="utf-8")
+        before = work.read_bytes()
+        run = lambda *a: sr.main([str(x) for x in a])  # noqa: E731
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(run("create", d / "en.csv", work, "--language", "en"), 0)
+            self.assertEqual(run("create", d / "all.csv", work), 0)
+            with self.assertRaises(SystemExit):
+                run("create", d / "xx.csv", work, "--language", "fr")
+            with self.assertRaises(SystemExit):
+                run("compare", work, "--language", "en")
+        self.assertEqual(load_dataset(d / "en.csv")["comment_id"].tolist(), ["syn-0001"])
+        self.assertEqual(load_dataset(d / "all.csv")["comment_id"].tolist(), ["syn-0001", "syn-0002", "syn-0003"])
+        self.assertFalse((d / "xx.csv").exists())
+        self.assertEqual(work.read_bytes(), before)
+
     def test_cli_dry_run_writes_nothing_and_write_creates_new_file(self):
         tmp = data_tempdir()
         self.addCleanup(tmp.cleanup)
@@ -110,7 +167,7 @@ class SecondReviewTests(unittest.TestCase):
             self.assertEqual(run("transfer", sheet, work, "--annotator", "B2", "--write", d / "out.csv"), 0)
             self.assertEqual(run("transfer", sheet, work, "--annotator", "B2", "--write", d / "out.csv"), 1)
         self.assertEqual(work.read_bytes(), before)
-        self.assertEqual(load_dataset(d / "out.csv")["annotator_2"].tolist(), ["B2", "B2", "B2", "", "A2"])
+        self.assertEqual(load_dataset(d / "out.csv")["annotator_2"].tolist(), ["B2", "B2", "B2", "", "FICTIONAL-PERSON-02"])
 
 
 if __name__ == "__main__":

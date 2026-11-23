@@ -5,7 +5,7 @@ Usage:
         data/annotations/twitter_x_196_batch.csv
 
 Each file must be either a canonical dataset (comment_id,text,language,sentiment) or an
-annotation working file (the template's columns), with exactly those columns. Texts match
+annotation working file (schema 2 or 3, or historical schema 1), with exactly those columns. Texts match
 if they are identical ("exact") or identical after the validator's duplicate key: Unicode
 NFC, whitespace collapsed, case folded ("normalised"). Nothing fuzzier. Files are only read.
 
@@ -29,33 +29,43 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))  # make `backend` and `scripts` importable
 
-from backend.app.services.annotation import ANNOTATION_COLUMNS, REJECTED  # noqa: E402
+from backend.app.services.annotation import (  # noqa: E402
+    ANNOTATION_SCHEMA_3, HISTORICAL_V1_COLUMNS, PRIVACY_CLEARED_VALUES, REJECTED, require_schema3_notes, schema_of,
+)
 from scripts.validate_dataset import (  # noqa: E402
     REQUIRED_COLUMNS, DatasetReadError, load_dataset, normalise_for_duplicates,
 )
 
 
-def load_batch(path: Path) -> pd.DataFrame:
-    """Read one file into comment_id, text, key, language, label, rejected.
+def load_batch(path: Path, historical: bool = False) -> pd.DataFrame:
+    """Read one file into comment_id, text, key, language, label, rejected, privacy_cleared.
 
     label is the canonical sentiment, or an annotation file's adjudicated_label (blank until
-    reviewed). Raises DatasetReadError for missing/malformed files or unexpected columns.
+    reviewed); a schema 3 file's source_sentiment_label is never read. privacy_cleared is False
+    only for schema 3 records whose anonymized is not yes/not_needed (they must not be annotated).
+    Raises DatasetReadError for missing/malformed files or unexpected columns.
+    historical also accepts schema 1 files; only for callers that compare and never write records.
     """
     df = load_dataset(path)
     columns = list(df.columns)
     if sorted(columns) == sorted(REQUIRED_COLUMNS):
         label, rejected = df["sentiment"].str.strip(), pd.Series(False, index=df.index)
-    elif sorted(columns) == sorted(ANNOTATION_COLUMNS):
+    elif (schema_of(columns) is not None
+          or historical and sorted(columns) == sorted(HISTORICAL_V1_COLUMNS)):
         label = df["adjudicated_label"].str.strip()
         rejected = df["review_status"].str.strip() == REJECTED
     else:
         raise DatasetReadError(f"{path}: unexpected columns; expected {REQUIRED_COLUMNS} "
                                "or the annotation template's columns")
+    require_schema3_notes(df)  # a Schema3NotesError is a DatasetReadError
+    cleared = (df["anonymized"].str.strip().isin(PRIVACY_CLEARED_VALUES) if schema_of(columns) == ANNOTATION_SCHEMA_3
+               else pd.Series(True, index=df.index))
     if df.empty:
         raise DatasetReadError(f"{path}: no records")
     return pd.DataFrame({"comment_id": df["comment_id"].str.strip(), "text": df["text"],
                          "key": normalise_for_duplicates(df["text"]),
-                         "language": df["language"].str.strip(), "label": label, "rejected": rejected})
+                         "language": df["language"].str.strip(), "label": label, "rejected": rejected,
+                         "privacy_cleared": cleared})
 
 
 def find_cross_duplicates(batches: dict[str, pd.DataFrame]) -> list[dict]:
@@ -97,7 +107,7 @@ def main(argv: list[str] | None = None) -> int:
     if len(args.files) < 2 or len({p.resolve() for p in args.files}) < len(args.files):
         parser.error("give at least two different files")
     try:
-        batches = {p.name: load_batch(p) for p in args.files}
+        batches = {p.name: load_batch(p, historical=True) for p in args.files}
     except DatasetReadError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2

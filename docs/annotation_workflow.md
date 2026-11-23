@@ -4,6 +4,8 @@ This guide explains how to collect real comments, label them, review the labels 
 
 The **label definitions** are in [dataset_labeling_guide.md](dataset_labeling_guide.md). That guide decides what `positive`, `negative`, `neutral` and `mixed` mean. This document only describes the process around it.
 
+> **Consumed-record guard (Phase 1, not activated).** Dataset preparation, export, readiness, manifests, freezing, verification and evaluation refuse until the [consumed-record registry](decisions/consumed_registry.md) is built and pinned by the owner. The commands below for those steps will refuse. A match later refuses the whole input, with no override. Training stays blocked, and no independent fresh evaluation set exists. Ordinary CSV classification is unaffected.
+
 ## 1. The goal
 
 There is **no fixed dataset size**. The project no longer requires 960 comments; the progress report's 60-per-language-and-label figure is only a rough collection guide, not a requirement and not proof of adequacy (section 23 separates the guide, evaluation adequacy and record eligibility). The dataset is ready for training when the readiness audit (section 17) says so, and that depends on:
@@ -22,7 +24,7 @@ Never invent examples or force an artificial balance to reach a number.
 
 | File | Purpose | Tracked by Git? |
 |---|---|---|
-| `docs/templates/annotation_template.csv` | Empty template (column names only) | Yes. It must never contain real comments. |
+| `docs/templates/annotation_template_v2.csv` | Empty template, schema `centi-annotation/2` (column names only) | Yes. It must never contain real comments. |
 | `data/annotations/annotations.csv` | Your working file with real comments and review notes | **No** (everything in `data/` is ignored) |
 | `data/datasets/centi_v1.csv` | The final exported training file | **No** |
 | Progress reports | Counts only, no comment text | Keep them in `artifacts/` or `data/` (both ignored) |
@@ -31,8 +33,12 @@ To start, copy the template:
 
 ```text
 mkdir data\annotations
-copy docs\templates\annotation_template.csv data\annotations\annotations.csv
+copy docs\templates\annotation_template_v2.csv data\annotations\annotations.csv
 ```
+
+**Schema 2 (since 2026-11-22).** The tools work on files with exactly the template's 17 columns ([decision](decisions/permission_workflow_removal.md)). Older 18-column files are historical schema 1: the duplicate screens, the provenance check and worksheet `compare` still read them, and every other annotation tool refuses them. Commands and counts later in this guide that name older `review_*` or batch files record historical runs.
+
+**Schema 3 (defined 2026-11-23, independent evaluation sources only).** `centi-annotation/3` is schema 2 plus four columns: `source_decision_record_id`, `original_collection_date`, `acquisition_date` and `source_sentiment_label` ([definition](evaluation/v1_en_dataset_readiness_checklist.md), section 4). **No tool reads it yet.** Every tool refuses it until the approved change P8 exists ([protocol](evaluation/v1_en_fresh_independent_evaluation_protocol.md) §11). Schema 2 stays the format for all training annotation.
 
 Keep **one** working file for the whole dataset. Back it up regularly to private storage, never to the Git repository, a public cloud folder or a chat tool.
 
@@ -55,7 +61,6 @@ Each row is one complete comment. Never split a comment over several rows, and n
 | `source_category` | The kind of source, e.g. `own_support_tickets`, `own_app_reviews`, `licensed_dataset`, `volunteer_written`. Required. |
 | `collection_date` | The date you collected it, as `YYYY-MM-DD` (e.g. `2026-11-16`). Required. |
 | `source_reference` | Optional. An internal reference that lets *you* find the original again, such as a ticket number or a file name. Never a person's name, e-mail, phone number or profile link. A public post link is not an internal reference: it opens the author's post and profile even without a username in it, and leads back to the unredacted original. `privacy_review.py` therefore leaves this field blank in every working file it creates; the original stays only in the unchanged earlier files, found by `comment_id`. |
-| `permission_status` | `granted` (the owner of the text agreed, or it is your organisation's own data and its terms allow this use), `licensed` (it comes with a licence that allows training use), `pending`, `unknown` or `denied`. Required. |
 | `anonymized` | `yes` (personal details were replaced, see section 4), `not_needed` (it contained none) or `no`. Required. |
 | `collection_method` | How it was obtained, e.g. `manual copy from support system`, `export from licensed corpus`. Required. |
 
@@ -77,7 +82,7 @@ All labels and codes are lowercase, exactly as written above. The tools reject a
 
 **Good sources** are comments you are allowed to use: your organisation's own customer feedback (if its privacy terms allow this use), datasets whose licence allows model training, or comments written for the project by volunteers who agreed to it.
 
-**Do not assume permission.** A comment being publicly visible on a website does **not** mean you may copy it into a training set. Platform terms, copyright and privacy law may forbid it. If you do not know, write `unknown`. Records with `pending`, `unknown` or `denied` permission are never exported for training.
+**Do not assume permission.** A comment being publicly visible on a website does **not** mean you may copy it into a training set. Platform terms, copyright and privacy law may forbid it. The tools do not record or check permission, so being accepted by a tool is never evidence of it. For project data collected so far: *permission not obtained; used under the project owner's accepted risk for non-commercial education*. Do not redistribute the data or models trained on it.
 
 **Personal information.** Before a comment enters the working file, replace names, e-mail addresses, phone numbers, order numbers, addresses and similar details with a placeholder such as `[NAME]`, `[EMAIL]` or `[PHONE]`, and set `anonymized` to `yes`. This is the **only** change ever made to a comment. If a comment cannot be understood without its personal details, leave it out. Do not collect anything about the writer (name, age, location, profile) that the comment itself does not need.
 
@@ -86,6 +91,8 @@ All labels and codes are lowercase, exactly as written above. The tools reject a
 **Mixed comments.** Look actively for genuine `mixed` comments in all four languages, including some that also contain a neutral fact (dataset_labeling_guide.md, section 6).
 
 **Not in this milestone:** no website scraping and no downloading of datasets. Collection is done by hand from sources you are allowed to use.
+
+**Evaluation sources are different.** This section governs training collection. Sources for the independent English evaluation set follow `docs/evaluation/v1_en_fresh_independent_evaluation_protocol.md` §2 and `docs/decisions/v1_en_evaluation_sources_revision.md` instead. There, a published dataset may be obtained from its original distributor, and `collection_date` holds the post date, which may be `unknown` (accepted by the tools only after the approved change P9). Nothing in that revision changes the training rules above.
 
 ## 5. Comment IDs
 
@@ -136,9 +143,9 @@ The adjudicator (normally the project owner, or an experienced third person) han
 
 1. Read the comment, both labels and any notes, and check them against the labelling guide.
 2. Decide the final label and enter it in `adjudicated_label`, with your initials in `adjudicator`. The final label may differ from both annotators if the guide clearly supports it (e.g. one said `positive`, the other `negative`, but the comment contains both → `mixed`).
-3. **Explain in `notes`** whenever the final label is not simply the annotators' answer: when the annotators disagreed, when you overrule two annotators who agreed, or when you overrule the only annotator of a single-reviewed record. Add it as a part that starts with `adjudication:`, for example `adjudication: sarcasm, praise is ironic`. If `notes` already holds text, add it after a ` | ` separator. Write the reason, not the comment. Only an `adjudication:` part with a real reason counts. Any other text in `notes` does not, including source details, duplicate warnings and reviewer notes that a tool added. Without that part the record is blocked. Your label is never changed back.
+3. **Explain in `notes`** whenever the final label is not simply the annotators' answer: when the annotators disagreed, when you overrule two annotators who agreed, when you overrule the only annotator of a single-reviewed record, or when a second annotator reviewed the record but was uncertain and gave no label (section 11), even if your final label matches `label_1`. Add it as a part that starts with `adjudication:`, for example `adjudication: sarcasm, praise is ironic`. If `notes` already holds text, add it after a ` | ` separator. Write the reason, not the comment. Only an `adjudication:` part with a real reason counts. Any other text in `notes` does not, including source details, duplicate warnings and reviewer notes that a tool added. Without that part the record is blocked. Your label is never changed back.
 4. If it is still unclear after discussion, set `review_status` to `rejected` rather than guessing (labelling guide, section 4.5). Rejected rows stay in the working file as a record, but are never exported.
-5. If it is settled, clear `uncertain` (blank or `no`) and set `review_status` to `approved`.
+5. If it is settled, clear `uncertain` (blank or `no`) and set `review_status` to `approved` (two independent labels) or `approved_single_review` (section 11).
 
 The tools **never** choose a label for you. A record with disagreeing labels and no adjudicated label is blocked, even if someone marked it approved.
 
@@ -149,6 +156,12 @@ Sometimes only one person can label a comment (for example, nobody else reads Ru
 - Fill in only `annotator_1` and `label_1`, and leave `annotator_2` and `label_2` blank.
 - The adjudicator still checks it and fills in `adjudicated_label` and `adjudicator`.
 - Set `review_status` to **`approved_single_review`**, never `approved`. The tools refuse `approved` without two different annotators.
+
+**Exception: the second annotator was uncertain.** If `annotator_2` is filled in but `label_2` is blank (the second annotator looked and set `uncertain` to `yes`), the record is not double-reviewed. Keep `annotator_2` as it is, never fill in `label_2` for them, and then either reject the record (section 10, step 4) or, if you can settle it, enter `adjudicated_label` and `adjudicator`, clear `uncertain`, add an `adjudication: <reason>` part to `notes` saying how you resolved the second annotator's doubt, and set `review_status` to `approved_single_review`. Without that part the record is blocked, even when your label matches `label_1`. It then counts and exports exactly like any other single-reviewed record.
+
+**Adjudicating only selected records.** By default `scripts/adjudication.py create` covers every pending, privacy-cleared, double-reviewed record, agreements included, and never these second-annotator-uncertain records. When the owner names the records to adjudicate, give the same `--ids ID [ID ...]` to `create`, `transfer` and `verify`. Only unresolved records can be selected: disagreements, and records whose second annotator was uncertain (`annotator_2` filled in, `label_2` blank, `uncertain` = `yes`, valid `label_1`). Agreements and unknown, duplicate or blank IDs are refused. The worksheet stays blind. The transfer expects exactly the selected records, never fills in `label_2`, never clears `uncertain`, and leaves every other record untouched. Resolving the second annotator's doubt, clearing `uncertain` and approving stay manual, as described above.
+
+**Adjudicating the agreements afterwards.** Once a batch's disputed records have been adjudicated with `--ids`, the default `create` refuses the whole batch, because some of its records are already adjudicated (they are never overwritten). To have the agreements confirmed (section 9, step 3), give `--agreements` to `create`, `transfer` and `verify`. It selects only the pending, privacy-cleared records that two different annotators labelled the same. Disagreements, second-annotator-uncertain records, rejected, privacy-excluded and single-annotator records are left out. If any selected agreement is already adjudicated, the whole run is still refused. `--agreements` cannot be combined with `--ids`. The worksheet, transfer and verify safeguards are the same as in the default mode: blind sheet, independent adjudicator, notes appended, `uncertain` never cleared, nothing approved.
 
 Single-reviewed records are counted separately in every progress report, and they are **left out of the export** unless you explicitly ask for them (section 14). Record in the evaluation notes how many single-reviewed records were used, because their labels have not been checked independently. Replace them with double-reviewed records when a second annotator becomes available.
 
@@ -174,7 +187,7 @@ A record counts as a training example only if **all** of these are true:
 - `uncertain` is not `yes`
 - `comment_id` is present and unique, the text is not empty and the language is supported
 - the text is not a duplicate of another record that has not been rejected (section 13)
-- the provenance columns are complete, the date is valid and not in the future, `permission_status` is `granted` or `licensed`, and `anonymized` is not `no`
+- the provenance columns are complete, the date is valid and not in the future, and `anonymized` is not `no`
 - every value is one of the allowed values
 
 Pending, rejected, uncertain, conflicting and blocked records are never counted as approved and never exported.
@@ -230,10 +243,10 @@ It must say `RESULT: PASSED`. Read its warnings too, especially class imbalance 
 **Evaluate** (a later step, see [backend.md](backend.md)):
 
 ```text
-.venv\Scripts\python.exe scripts\evaluate_baseline.py data\datasets\centi_v1.csv artifacts\evaluations\tfidf_logreg_run1 --seed 42
+.venv\Scripts\python.exe scripts\eval_pipeline.py check --dataset data\manifests\DATASET.json --eval-set data\evaluation\EVAL\manifest.json
 ```
 
-Its report says `pipeline_test_only` until the held-out data is large enough. Do not quote numbers from such a report as accuracy.
+Never score an exported CSV directly: `evaluate_baseline.py` is retired because it cannot protect held-out data. `check` refuses until a fresh frozen set exists (none does yet). The train and evaluate steps that follow it are under "How a set becomes eligible, and the order of steps" below.
 
 ## 15. Privacy rules (always)
 
@@ -315,9 +328,9 @@ When you are the only annotator, every record you approve is `approved_single_re
 
     What it writes, per source:
     - **196 batch** (annotation file): the record copied unchanged, plus `annotator_1` = `YOUR_ID`, `label_1` = your label (blank if uncertain), `uncertain` = `yes`/`no`.
-    - **Pilot** (canonical file, `comment_id,text,language,sentiment` only): the same fields, but the pilot never recorded source category, collection date, source reference, permission, anonymisation or collection method. These stay **blank** (nothing is invented), which blocks approval until you fill them in from the original source. Its source label goes into `notes` as "unverified, not an annotation", as the batch importer does.
+    - **Pilot** (canonical file, `comment_id,text,language,sentiment` only): the same fields, but the pilot never recorded source category, collection date, source reference, anonymisation or collection method. These stay **blank** (nothing is invented), which blocks approval until you fill them in from the original source. Its source label goes into `notes` as "unverified, not an annotation", as the batch importer does.
     - `notes` starts with `from <file>`, keeps the existing note, and adds the duplicate warning and your `review_notes`.
-    - `review_status` stays `pending`. `adjudicator`, `adjudicated_label`, `permission_status` and `anonymized` are never set. Nothing is approved, rejected or marked resolved.
+    - `review_status` stays `pending`. `adjudicator`, `adjudicated_label` and `anonymized` are never set. Nothing is approved, rejected or marked resolved.
 
     **Duplicates in the working file:** both copies of each of the 8 pairs are in the same file, so `assess()` flags them as duplicate text and blocks approval of **both** until you set one copy's `review_status` to `rejected` by hand.
 
@@ -375,7 +388,7 @@ Editing it would break all four and lose the baseline. Every change is made in a
 | 7 | a person (adjudicator) | copy of `review_04_second_review.csv` | `review_05_adjudicated.csv`, edited by hand | 10, 12 |
 | 8 | `dataset_manifest.py snapshot` | the newest file | a new manifest under `data\manifests\` | 23 |
 
-**Privacy comes before the second annotator.** The second annotator must never receive text whose privacy review is not complete. `second_review.py create` leaves out every record whose `anonymized` is not `yes` or `not_needed`, and prints how many it withheld. `transfer` refuses such records too. Records marked `exclude`, or still pending, therefore never reach the second annotator. The 56 pilot records are not in `privacy_review_196.csv`. Their own worksheet, `privacy_review_pilot_56.csv`, has the same columns and is blank. They stay withheld until a person records their privacy decisions there (step 2b) and fills in their provenance (source category, collection date, source reference, permission, collection method) from the original source. Nothing is invented: unknown provenance stays blank and keeps the record blocked.
+**Privacy comes before the second annotator.** The second annotator must never receive text whose privacy review is not complete. `second_review.py create` leaves out every record whose `anonymized` is not `yes` or `not_needed`, and prints how many it withheld. `transfer` refuses such records too. Records marked `exclude`, or still pending, therefore never reach the second annotator. The 56 pilot records are not in `privacy_review_196.csv`. Their own worksheet, `privacy_review_pilot_56.csv`, has the same columns and is blank. They stay withheld until a person records their privacy decisions there (step 2b) and fills in their provenance (source category, collection date, source reference, collection method) from the original source. Nothing is invented: unknown provenance stays blank and keeps the record blocked.
 
 **Hand edits (step 7, and any manual fix) always go into a copy with a new name.** `Copy-Item` would silently replace an existing file, so check first:
 
@@ -401,7 +414,7 @@ The privacy worksheet has these columns: `comment_id, language, original_text, p
 | `exclude` | Must not be used | Unchanged, stays blocked, note added. Reject it by hand (in a numbered copy) if you wish. |
 
 Nothing is inferred:
-- `permission_status` = `granted` does not mean the text is safe;
+- approval or provenance does not mean the text is safe;
 - no text is ever redacted automatically or by an AI model.
 
 Run a dry run first, then add `--write` and `--log`:
@@ -477,7 +490,12 @@ With `--previous` it also records the history and lists every added, removed or 
 .venv\Scripts\python.exe scripts\dataset_manifest.py verify data\manifests\NEW_NAME.json
 ```
 
-**Frozen evaluation set.** Eligible records are the ones `export_canonical()` exports: `approved` by two independent annotators and passing every check.
+**Frozen evaluation set.** Eligible records are the ones `export_canonical()` exports: schema 2, `approved` by two independent annotators and passing every check.
+
+- **Disclosure.** Exports, readiness reports, manifests, frozen sets and run records carry a fixed data-use notice: *permission not obtained; used under the project owner's accepted risk for non-commercial education*. It is not a record field and never decides eligibility.
+- **Withdrawing a record.** Set its `review_status` to `rejected` in a new numbered copy. Any frozen set containing it then fails `verify --working`.
+- **Consumed records.** Every record of every dataset already used in training, validation, evaluation or a scored experiment is permanently excluded. A match by ID, exact text or normalized text refuses the whole input, in any language, status or part. There is no override, and false positives are accepted. Format 1 sets, including `eval_v1_en_01`, are never evaluated again. See the [consumed-record registry](decisions/consumed_registry.md).
+
 - `approved_single_review` records are excluded unless you pass `--include-single-reviewed`. The set is then marked **NON-CANONICAL** in its manifest and in every evaluation report.
 - `freeze` uses the readiness audit's blockers. If any remain, it prints them and writes nothing.
 - Otherwise it takes the seeded test part of the standard split. It writes `eval_set.csv` and `manifest.json`: the selection rule, seed, source hash, the set's sha256 and per-member hashes of the text and of the normalised text.
@@ -486,7 +504,7 @@ With `--previous` it also records the history and lists every added, removed or 
 ```text
 .venv\Scripts\python.exe scripts\eval_set.py freeze WORKING --out data\evaluation\eval_v1
 .venv\Scripts\python.exe scripts\eval_set.py verify data\evaluation\eval_v1\manifest.json --working WORKING --train TRAINING.csv
-.venv\Scripts\python.exe scripts\eval_set.py evaluate data\evaluation\eval_v1\manifest.json predictions.csv --train TRAINING.csv
+# eval_set.py evaluate is retired: predictions from elsewhere are never scored. Use eval_pipeline.py evaluate.
 ```
 
 `evaluate` here scores predictions from a model trained elsewhere (for example XLM-R), so it requires that model's training CSV (`--train`) and refuses on any leakage. For TF-IDF, use the pipeline in section 24, which trains the model itself and records provenance.
@@ -509,8 +527,8 @@ With `--previous` it also records the history and lists every added, removed or 
 | | What it is | Decided by |
 |---|---|---|
 | **Collection planning guide** | 60 per language × label cell (`TARGET_PER_CELL`): 240 per language and per label. A planning figure for what to collect next, **not a required dataset size** (section 1). | `dataset_manifest.py status` reports the distance to it |
-| **Evaluation adequacy** | About 200 eligible per label and 200 per language, so that 30 of each fall in a 15% test split (`MIN_EVAL_PER_LABEL` / `MIN_EVAL_PER_LANGUAGE`). The guide meets both without demanding 200 in every cell. | the readiness audit (`annotation_readiness.py`, and `eval_set.py freeze`, which uses it) |
-| **Canonical eligibility** | Which individual records may be used: `approved` by two independent annotators and passing every check. | `assess()` / `export_canonical()` |
+| **Evaluation adequacy** | About 200 eligible per label and 200 per language, so that 30 of each fall in a 15% test split (`MIN_EVAL_PER_LABEL` / `MIN_EVAL_PER_LANGUAGE`). The guide meets both without demanding 200 in every cell. For V1 the language requirement is English only (decision D8, `annotation_readiness.py --policy v1`, the default); `--policy multilingual` keeps all four for the future release. | the readiness audit (`annotation_readiness.py`, and `eval_set.py freeze`, which uses it) |
+| **Canonical eligibility** | Which individual records may be used: `approved` by two independent annotators, and passing every check. | `assess()` / `export_canonical()` |
 
 Only the readiness audit decides whether the data is ready. Reaching the guide does not make it ready, and missing the guide does not block a dataset the audit accepts. Natural data will not be balanced: collect more of the scarce cells instead of discarding common ones, and never invent or artificially balance examples.
 
@@ -520,7 +538,7 @@ Only the readiness audit decides whether the data is ready. Reaching the guide d
 
 **Pipeline readiness is not evaluation readiness.**
 - *Pipeline readiness* means the tools work and refuse bad inputs. This is tested with synthetic fixtures only.
-- *Evaluation readiness* means a canonical frozen set exists. Today there is none: the canonical eligible count is 0, so `freeze` refuses and every pipeline command refuses with "no frozen evaluation set". **No real evaluation has been run.**
+- *Evaluation readiness* means a canonical frozen set exists. The only one frozen so far, `eval_v1_en_01`, is consumed and format 1, so check, train, evaluate and compare refuse it. A fresh set is needed before any further evaluation.
 
 **Reviewing the existing records is not enough.** Even if all 252 active records were privacy-cleared, independently reviewed and approved, `freeze` would still refuse with 24 blockers (checked in memory on 2026-11-17, nothing written):
 - only 252 records, against the 400 minimum;
@@ -535,26 +553,29 @@ So a real evaluation also needs **more collected, reviewed comments**. `dataset_
 1. Records become canonically eligible (two independent annotators, privacy-cleared, every check passed: sections 12, 20–22).
 2. The readiness audit has no blockers. Then `eval_set.py freeze` writes the frozen set under `data\evaluation\` (section 23). It is never edited, repaired or regenerated. If the data really changes, freeze a **new** set under a new name.
 3. `dataset_manifest.py snapshot` of the working file the set was frozen from (or a later one), with `--eval-manifest`.
-4. Run the pipeline:
+4. Run the pipeline. **Training is temporarily blocked because consumed evaluation records cannot yet be reliably excluded. Resolve the consumed-set safeguard before training.** So `train` and `train-validate` refuse and are not listed below. `evaluate` needs a fresh frozen set, which does not exist yet, and a model already trained against it.
 
 ```text
 .venv\Scripts\python.exe scripts\eval_pipeline.py check    --dataset data\manifests\DATASET.json --eval-set data\evaluation\eval_v1\manifest.json
-.venv\Scripts\python.exe scripts\eval_pipeline.py train    --dataset data\manifests\DATASET.json --eval-set data\evaluation\eval_v1\manifest.json --out artifacts\evaluations\tfidf_v1
 .venv\Scripts\python.exe scripts\eval_pipeline.py evaluate --dataset data\manifests\DATASET.json --eval-set data\evaluation\eval_v1\manifest.json --model artifacts\evaluations\tfidf_v1 --out artifacts\evaluations\tfidf_v1_eval_1
-.venv\Scripts\python.exe scripts\eval_pipeline.py train    --dataset data\manifests\DATASET.json --eval-set data\evaluation\eval_v1\manifest.json --out artifacts\evaluations\xlmr_v1 --model-type xlmr
 .venv\Scripts\python.exe scripts\eval_pipeline.py evaluate --dataset data\manifests\DATASET.json --eval-set data\evaluation\eval_v1\manifest.json --model artifacts\evaluations\xlmr_v1 --out artifacts\evaluations\xlmr_v1_eval_1
 ```
 
-Both models train on exactly the same rows: the canonical pool minus the frozen set. XLM-R keeps the M9 settings and takes its best epoch on a seeded, stratified 15 % validation slice *of those rows*, never on the frozen set. It needs the base model `FacebookAI/xlm-roberta-base` in the local Hugging Face cache, because it never downloads anything, and at least 5 GB of free RAM plus page file. Otherwise it refuses. On CPU, M9 and M10 took 20–25 minutes for about 140 training records over 10 epochs. Time grows roughly in proportion to the number of records.
+When training is unblocked, both models must train on exactly the same rows: the canonical pool minus the frozen set. XLM-R keeps the M9 settings and takes its best epoch on a seeded, stratified 15 % validation slice *of those rows*, never on the frozen set. It needs the base model `FacebookAI/xlm-roberta-base` in the local Hugging Face cache, because it never downloads anything, and at least 5 GB of free RAM plus page file. Otherwise it refuses. On CPU, M9 and M10 took 20–25 minutes for about 140 training records over 10 epochs. Time grows roughly in proportion to the number of records.
 
 ### Which workflows are protected
 
 | Workflow | Status | Use for |
 |---|---|---|
-| `eval_pipeline.py check / train / evaluate` (TF-IDF and XLM-R) | **Protected**: manifest, frozen set, leakage, artifact hashes, provenance, no overwriting | All real evaluations and model comparisons |
-| `eval_set.py evaluate --train` | Partly protected: frozen set and leakage are checked, but there is no model provenance | Scoring predictions from a model trained elsewhere |
-| `train_baseline.py`, `evaluate_baseline.py` | **Legacy**: own split, any CSV, no frozen set | Development only; results are not frozen-set evaluations |
-| `run_experiment_m9.py`, `run_error_analysis_m10.py`, `run_tfidf_investigation_m11.py` | **Historical**: single-reviewed data, refuse to write into their finished folders | Reproducing M9–M11 only; never model selection |
+| `eval_pipeline.py train`, `train-validate` | **Blocked**: refuse before reading anything | Nothing until the consumed-set safeguard is resolved |
+| `eval_pipeline.py check / evaluate` (TF-IDF and XLM-R) | **Protected, and refused until the consumed registry is activated**: manifest, frozen set, leakage, artifact hashes, provenance, no overwriting | All real evaluations and model comparisons |
+| `eval_set.py evaluate` (external predictions) | **Retired**: refuses before reading | Nothing |
+| `v1_en_improvement.py analyse`, `verify_backend_inference.py`, `run_experiment_xlmr_470.py check` | **Retired**: historical readers, refuse before reading | Nothing |
+| `train_baseline.py` | **Blocked**: refuses every run | Nothing until the consumed-set safeguard is resolved |
+| `run_experiment_m13.py` | **Retired**: the cross-validation path refuses every run | Nothing |
+| `run_xlmr_train_validate.py`, `run_experiment_xlmr_470.py train`, `v1_en_improvement.py experiments / calibrate` | **Blocked**: refuse before reading anything | Nothing until the consumed-set safeguard is resolved |
+| `evaluate_baseline.py` | **Retired**: refuses every call | Nothing; use `eval_pipeline.py` |
+| `run_experiment_m9.py`, `run_error_analysis_m10.py`, `run_tfidf_investigation_m11.py`, `check_model_artifacts.py` | **Retired**: refuse every run | Nothing; use `eval_pipeline.py`. No fresh independent evaluation set exists yet |
 
 ### What every command checks first (and refuses if any fails)
 
@@ -563,6 +584,8 @@ Both models train on exactly the same rows: the canonical pool minus the frozen 
 - The dataset manifest still matches every file and record (`dataset_manifest.py verify`), and its provenance check recorded no problems.
 
 ### How training avoids leakage
+
+**Training is temporarily blocked because consumed evaluation records cannot yet be reliably excluded. Resolve the consumed-set safeguard before training.** The steps below describe `train` before the block. They do not reliably exclude consumed evaluation records.
 
 `train` takes the canonical eligible pool (`export_canonical()`, single-reviewed records excluded) and removes every frozen member by `comment_id` **and** by normalised text. It then re-checks the result independently with `eval_set.verify(train=…)` and refuses on any overlap or below 400 records.
 
@@ -601,4 +624,4 @@ It writes `evaluation.json` and `predictions.csv` (`comment_id,predicted`, no te
 - Leakage checks find identical IDs and normalised text, not paraphrases.
 - `evaluate` does not retrain the model to prove the training run reproduces. It verifies the saved model file by hash.
 - One evaluation does not select a production model (section 5 of `CLAUDE.md`). Overall metrics say nothing about the mixed breakdown.
-- `train_baseline.py` and `evaluate_baseline.py` are earlier development tools. They are not connected to the frozen set, and their results are not frozen-set evaluations.
+- `train_baseline.py` is a blocked earlier development tool that is not connected to the frozen set. `evaluate_baseline.py` is retired and refuses to run.

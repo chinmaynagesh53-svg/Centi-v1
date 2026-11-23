@@ -1,10 +1,5 @@
-"""M12: read-only reliability check of the saved M9/M10/M11 models. No training, no downloads.
-
-Usage: python scripts/check_model_artifacts.py artifacts/experiments/m12_artifact_checks
-
-For every saved model: load it, check label order and probability-column mapping, re-predict the saved
-validation/test records and compare with the saved prediction file, and probe bad inputs.
-Writes one JSON file of IDs and counts (never comment text). Model folders are hashed before and after.
+"""RETIRED M12: check of the saved M9/M10/M11 models. The command line, main() and every check refuse
+before reading experiment data or artifacts.
 """
 import argparse
 import gc
@@ -34,10 +29,12 @@ BAD_INPUTS = {"empty list": [], "empty string": [""], "whitespace": ["   "], "No
 
 
 def read(p: Path) -> pd.DataFrame:
+    raise m9.EvaluationRefused(m9.RETIRED)
     return pd.read_csv(p, dtype=str, keep_default_na=False)
 
 
 def probe(predict) -> dict:
+    raise m9.EvaluationRefused(m9.RETIRED)
     out = {}
     for name, value in BAD_INPUTS.items():
         try:
@@ -49,6 +46,7 @@ def probe(predict) -> dict:
 
 
 def check_tfidf(folder: Path, texts: pd.Series, saved: pd.Series) -> dict:
+    raise m9.EvaluationRefused(m9.RETIRED)
     model = TfidfBaseline.load(folder)  # verifies hash, sklearn version and the four classes
     preds = model.predict(texts.tolist())
     for p in preds:
@@ -67,6 +65,7 @@ def check_tfidf(folder: Path, texts: pd.Series, saved: pd.Series) -> dict:
 
 
 def check_xlmr(folder: Path, texts: pd.Series, saved: pd.Series) -> dict:
+    raise m9.EvaluationRefused(m9.RETIRED)
     import torch
     from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
@@ -101,6 +100,7 @@ def check_xlmr(folder: Path, texts: pd.Series, saved: pd.Series) -> dict:
 
 
 def main() -> None:
+    raise m9.EvaluationRefused(m9.RETIRED)
     ap = argparse.ArgumentParser()
     ap.add_argument("out", type=Path)
     out = ap.parse_args().out
@@ -143,4 +143,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(f"ERROR: {m9.RETIRED}")  # before argument parsing, so --help shows the reason too

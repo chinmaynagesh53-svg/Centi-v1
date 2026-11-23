@@ -1,6 +1,7 @@
-"""Splitting, metrics and report tests. Synthetic data only: plumbing checks, no accuracy claims."""
+"""Split and metric tests, plus the retired evaluator's refusal. Synthetic data only, no accuracy claims."""
 
-import json
+import contextlib
+import io
 import subprocess
 import sys
 import tempfile
@@ -14,7 +15,7 @@ from backend.app.services.evaluation import (
     SPLITS, SplitError, assess_adequacy, compute_metrics, distributions, evaluate_predictions,
     find_leakage, split_dataset,
 )
-from scripts.evaluate_baseline import ADEQUATE, PIPELINE_TEST, EvaluationRefused, run_evaluation
+from scripts import evaluate_baseline as baseline
 from synthetic_data import training_frame
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -129,6 +130,8 @@ class MetricTests(unittest.TestCase):
         self.assertEqual((mixed["precision"], mixed["recall"]), (1.0, 0.5))
         self.assertAlmostEqual(mixed["f1"], 2 / 3)
         self.assertAlmostEqual(m["macro_f1"], (0.5 + 2 / 3 + 1 + 2 / 3) / 4)
+        self.assertAlmostEqual(m["macro_precision"], (0.5 + 0.5 + 1 + 1) / 4)
+        self.assertAlmostEqual(m["macro_recall"], (0.5 + 1 + 1 + 0.5) / 4)
         self.assertAlmostEqual(m["weighted_f1"], (0.5 * 2 + 2 / 3 * 1 + 1 * 1 + 2 / 3 * 2) / 6)
         self.assertEqual(m["undefined"], [])
 
@@ -140,6 +143,8 @@ class MetricTests(unittest.TestCase):
         self.assertIsNone(mixed["recall"])
         self.assertIsNone(mixed["f1"])               # absent and never predicted
         self.assertIsNone(m["macro_f1"])             # not averaged over a silent 0
+        self.assertIsNone(m["macro_precision"])      # negative never predicted
+        self.assertIsNone(m["macro_recall"])         # mixed absent
         self.assertIn("mixed: F1 undefined (absent and never predicted)", m["undefined"])
         self.assertIsNone(compute_metrics([], [])["accuracy"])
 
@@ -164,97 +169,75 @@ class MetricTests(unittest.TestCase):
         self.assertEqual(result["mixed"]["predicted"], 6)
 
 
-class ReportTests(unittest.TestCase):
+class RetiredEvaluatorTests(unittest.TestCase):
+    """evaluate_baseline.py refuses every call before any data access or side effect. No dataset is needed."""
+
+    REASON = "evaluate_baseline.py is retired because it cannot protect held-out data. Use eval_pipeline.py instead."
+    # Everything the old evaluator used to resolve paths, read, split, train, score or clean up.
+    WORK = ("Path", "load_dataset", "validate", "split_dataset", "TfidfBaseline", "evaluate_predictions", "shutil")
+
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.tmp = Path(self._tmp.name)
+        self.csv, self.out = self.tmp / "absent.csv", self.tmp / "run"  # never created
+        self.work = {}
+        for name in self.WORK:
+            patch = mock.patch.object(baseline, name, side_effect=AssertionError(f"{name} was used"))
+            self.work[name] = patch.start()
+            self.addCleanup(patch.stop)
 
     def tearDown(self):
         self._tmp.cleanup()
 
-    def write(self, df, name="data.csv"):
-        path = self.tmp / name
-        df.to_csv(path, index=False, encoding="utf-8")
-        return path
+    def assert_refused(self, *args, **kwargs):
+        with self.assertRaises(baseline.EvaluationRefused) as caught:
+            baseline.run_evaluation(*args, **kwargs)
+        self.assertEqual(str(caught.exception), self.REASON)
+        self.assert_untouched()
 
-    def test_report_generation(self):
-        df = training_frame(repeats=30)  # 480 rows: passes the row guard, too small held-out sets
-        out = self.tmp / "run"
-        report = run_evaluation(self.write(df), out, seed=3)
-        self.assertEqual({p.name for p in out.iterdir()},
-                         {"evaluation.json", "evaluation.md", "split_assignments.csv", "model"})
-        self.assertEqual(json.loads((out / "evaluation.json").read_text(encoding="utf-8")), report)
-        self.assertEqual(report["status"], PIPELINE_TEST)
-        self.assertEqual(report["split"]["seed"], 3)
-        self.assertEqual(report["test_metrics"]["role"], "final held-out test evaluation")
-        self.assertNotEqual(report["validation_metrics"]["role"], report["test_metrics"]["role"])
-        self.assertEqual(report["test_metrics"]["overall"]["records"], 72)
-        self.assertEqual(report["model"]["trained_on"], "train split only")
-        md = (out / "evaluation.md").read_text(encoding="utf-8")
-        for heading in ("PIPELINE TEST ONLY", "## Validation metrics", "## Final held-out test evaluation",
-                        "Confusion matrix", "Mixed class", "Per language"):
-            self.assertIn(heading, md)
-        # No comment text in any report.
-        everything = md + (out / "evaluation.json").read_text(encoding="utf-8") + \
-            (out / "split_assignments.csv").read_text(encoding="utf-8")
-        for text in df["text"]:
-            self.assertNotIn(text, everything)
-        assignments = pd.read_csv(out / "split_assignments.csv", dtype=str)
-        self.assertEqual(sorted(assignments["comment_id"]), sorted(df["comment_id"]))
-        self.assertEqual(json.loads((out / "model" / "metadata.json").read_text(encoding="utf-8"))
-                         ["training_rows"], (assignments["split"] == "train").sum())
+    def assert_untouched(self):
+        for name, used in self.work.items():
+            self.assertEqual(used.mock_calls, [], name)
+        self.assertFalse(self.csv.exists() or self.out.exists())
 
-    def test_refuses_overwrite(self):
-        out = self.tmp / "run"
-        out.mkdir()
-        (out / "keep.txt").write_text("keep me", encoding="utf-8")
-        with self.assertRaisesRegex(EvaluationRefused, "already exists"):
-            run_evaluation(self.write(training_frame(repeats=30)), out)
-        self.assertEqual([p.name for p in out.iterdir()], ["keep.txt"])
+    def test_refuses_before_using_its_arguments(self):
+        self.assert_refused(object(), object())  # neither is a path, so any use would fail differently
 
-    def test_refuses_smoke_file_small_and_invalid_data(self):
-        with self.assertRaisesRegex(EvaluationRefused, "smoke-test file"):
-            run_evaluation(ROOT / "data" / "samples" / "smoke_test.csv", self.tmp / "a", allow_small=True)
-        with self.assertRaisesRegex(EvaluationRefused, "--allow-small"):
-            run_evaluation(self.write(training_frame(repeats=5)), self.tmp / "b")
-        bad = training_frame(repeats=30)
-        bad.loc[0, "sentiment"] = "happy"
-        with self.assertRaisesRegex(EvaluationRefused, "failed validation"):
-            run_evaluation(self.write(bad, "bad.csv"), self.tmp / "c")
-        self.assertFalse(any((self.tmp / x).exists() for x in "abc"))
+    def test_refuses_a_normal_call_without_reading_or_writing(self):
+        self.assert_refused(self.csv, self.out)
+        self.assertEqual(list(self.tmp.iterdir()), [])
 
-    def test_failed_write_leaves_nothing(self):
-        out = self.tmp / "run"
-        with mock.patch("backend.app.models.tfidf_baseline.TfidfBaseline.save", side_effect=OSError("disk full")):
-            with self.assertRaises(OSError):
-                run_evaluation(self.write(training_frame(repeats=30)), out)
-        self.assertEqual(sorted(p.name for p in self.tmp.iterdir()), ["data.csv"])
+    def test_seed_does_not_bypass_the_refusal(self):
+        for seed in (0, 3, 42):
+            with self.subTest(seed=seed):
+                self.assert_refused(self.csv, self.out, seed=seed)
 
-    def test_markdown_agrees_with_json(self):
-        report = run_evaluation(self.write(training_frame(repeats=30)), self.tmp / "run")
-        md = (self.tmp / "run" / "evaluation.md").read_text(encoding="utf-8")
-        for key in ("validation_metrics", "test_metrics"):
-            o = report[key]["overall"]
-            self.assertIn(f"Records: {o['records']} · Accuracy: {o['accuracy']:.4f}", md)
-            for row in o["confusion_matrix"]["rows_true_columns_predicted"]:
-                self.assertIn(" | ".join(map(str, row)), md)
+    def test_allow_small_does_not_bypass_the_refusal(self):
+        self.assert_refused(self.csv, self.out, allow_small=True)
 
-    def test_allow_small_is_marked_pipeline_test(self):
-        report = run_evaluation(self.write(training_frame(repeats=10)), self.tmp / "r", allow_small=True)
-        self.assertEqual(report["status"], PIPELINE_TEST)
-        self.assertIn("< 400", report["status_reasons"][0])
-        self.assertNotEqual(report["status"], ADEQUATE)
+    def test_refuses_before_checking_or_changing_an_existing_output(self):
+        existing = self.tmp / "existing"
+        existing.mkdir()
+        (existing / "keep.txt").write_text("keep me", encoding="utf-8")
+        self.assert_refused(self.csv, existing)
+        self.assertEqual([p.name for p in existing.iterdir()], ["keep.txt"])
+        self.assertEqual((existing / "keep.txt").read_text(encoding="utf-8"), "keep me")
+
+    def test_main_refuses_when_called_from_python(self):
+        for argv in ([str(self.csv), str(self.out)], [], ["--help"]):
+            with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(baseline.main(argv), 1)
+                self.assertEqual(err.getvalue().strip(), f"ERROR: {self.REASON}")
+        self.assert_untouched()
 
     def test_command_line(self):
-        out = self.tmp / "cli"
-        result = subprocess.run([sys.executable, "scripts/evaluate_baseline.py", str(self.write(training_frame(30))),
-                                 str(out), "--seed", "5"], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(f"Status: {PIPELINE_TEST}", result.stdout)
-        again = subprocess.run([sys.executable, "scripts/evaluate_baseline.py", str(self.tmp / "data.csv"),
-                                str(out)], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
-        self.assertEqual(again.returncode, 1)
-        self.assertIn("already exists", again.stderr)
+        for args in ([str(self.csv), str(self.out), "--seed", "5"], [], ["--help"]):
+            with self.subTest(args=args):
+                result = subprocess.run([sys.executable, "scripts/evaluate_baseline.py", *args],
+                                        cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual((result.stdout, result.stderr.strip()), ("", f"ERROR: {self.REASON}"))
+                self.assertEqual(list(self.tmp.iterdir()), [])
 
 
 if __name__ == "__main__":

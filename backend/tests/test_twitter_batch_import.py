@@ -1,7 +1,8 @@
-"""Twitter/X 196-batch importer tests. Synthetic rows only; never the real source file."""
+"""Tests for the Twitter/X batch importer. SYNTHETIC text, IDs and links only."""
 
 import contextlib
 import csv
+import hashlib
 import io
 import tempfile
 import unittest
@@ -9,11 +10,15 @@ from pathlib import Path
 from unittest import mock
 
 from backend.app.services.annotation import ANNOTATION_COLUMNS, progress
+from backend.tests.isolation import TEMPLATE, isolated
+from backend.tests.registry_sandbox import data_dir
 from scripts import import_twitter_batch as imp
+from scripts.import_twitter_reviews import ID_PREFIX as PILOT_PREFIX
 from scripts.validate_dataset import load_dataset
 
-ROOT = Path(__file__).resolve().parents[2]
-USER, LINK = "synthetic_user", "https://x.com/synthetic_user/status/1234567890"
+PRODUCTION_PREFIX = imp.ID_PREFIX  # read before it is patched
+PREFIX_SHA256 = "1ed4649e0aca36cca6dd7f0ce0874cc22b3c646eb00d50d4e1dceae8a7f5b264"
+USER, LINK = "synthetic_user", "https://x.com/synthetic_user/status/0000000000"
 
 # (#, Language, Sentiment, text, Date): quoted commas/quotes, newline, Unicode, edge spaces, '='
 ROWS = [
@@ -23,6 +28,11 @@ ROWS = [
     ("4", " russian ", " NEUTRAL ", "  Синтетика: строка один\nстрока два  ", "2026-10-04"),
     ("5", "english", "Negative", "=Synthetic text that looks like a formula", "2026-10-05"),
 ]
+
+
+def setUpModule():
+    unittest.enterModuleContext(isolated())
+    unittest.enterModuleContext(mock.patch.object(imp, "ID_PREFIX", "SYNTEST-BATCH"))
 
 
 def source_csv(rows=ROWS, header=imp.SOURCE_COLUMNS, link=LINK, raw=None):
@@ -36,7 +46,7 @@ def source_csv(rows=ROWS, header=imp.SOURCE_COLUMNS, link=LINK, raw=None):
 
 class BatchImportTests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(dir=ROOT / "data", prefix="_test_")
+        tmp = tempfile.TemporaryDirectory(dir=data_dir(), prefix="_test_")
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
         self.out = self.tmp / "annotations" / "batch.csv"
@@ -54,7 +64,7 @@ class BatchImportTests(unittest.TestCase):
         df, errors = imp.convert(self._write(source_csv()))
         self.assertEqual(errors, [])
         self.assertEqual(list(df.columns), ANNOTATION_COLUMNS)
-        self.assertEqual(list(df["comment_id"]), [f"TWX196-00{i}" for i in range(1, 6)])
+        self.assertEqual(list(df["comment_id"]), [f"SYNTEST-BATCH-00{i}" for i in range(1, 6)])
         self.assertEqual(list(df["language"]), ["en", "es", "hi", "ru", "en"])
         self.assertEqual([n.rsplit(": ", 1)[1] for n in df["notes"]],
                          ["positive", "negative", "mixed", "neutral", "negative"])
@@ -77,7 +87,7 @@ class BatchImportTests(unittest.TestCase):
         df = load_dataset(self.out)
         self.assertEqual(list(df["text"]), [r[3] for r in ROWS])
         self.assertEqual(list(df["collection_date"]), [r[4] for r in ROWS])
-        self.assertEqual(set(df["source_reference"]), {"https://x.com/i/status/1234567890"})
+        self.assertEqual(set(df["source_reference"]), {"https://x.com/i/status/0000000000"})
         for col, value in imp.PROVENANCE.items():
             self.assertEqual(set(df[col]), {value})
         self.assertEqual(set(df["review_status"]), {"pending"})
@@ -93,7 +103,10 @@ class BatchImportTests(unittest.TestCase):
     def test_ids_never_collide_with_pilot(self):
         df, _ = imp.convert(self._write(source_csv()))
         self.assertTrue(df["comment_id"].is_unique)
-        self.assertFalse(df["comment_id"].str.match(r"TWX-\d").any())
+        self.assertFalse(df["comment_id"].str.match(r"SYNTEST-PILOT-\d").any())
+        # The same rule for the production prefixes, without printing either.
+        self.assertEqual(hashlib.sha256(PRODUCTION_PREFIX.encode()).hexdigest(), PREFIX_SHA256)
+        self.assertFalse(f"{PRODUCTION_PREFIX}-".startswith(f"{PILOT_PREFIX}-"))
 
     def test_invalid_or_non_post_link_left_blank(self):
         for link in ("", "https://example.invalid/x", "https://x.com/synthetic_user"):
@@ -139,7 +152,7 @@ class BatchImportTests(unittest.TestCase):
         self.assertEqual(self.out.read_text(encoding="utf-8"), "keep me")
 
     def test_destination_outside_data_refused(self):
-        dest = ROOT / "data" / "samples" / "_batch_test.csv"
+        dest = data_dir() / "samples" / "_batch_test.csv"
         self.assertEqual(self.run_main(out=dest)[0], 1)
         self.assertFalse(dest.exists())
 
@@ -168,7 +181,7 @@ class BatchImportTests(unittest.TestCase):
 
     @staticmethod
     def _template_header():
-        return (ROOT / "docs" / "templates" / "annotation_template.csv").read_text(encoding="utf-8").splitlines()[0]
+        return (data_dir().parent / "docs" / "templates" / TEMPLATE).read_text(encoding="utf-8").splitlines()[0]
 
 
 if __name__ == "__main__":

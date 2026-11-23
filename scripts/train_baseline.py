@@ -1,9 +1,7 @@
-"""Train the TF-IDF + Logistic Regression baseline on a labelled dataset CSV.
+"""BLOCKED: trains the TF-IDF + Logistic Regression baseline on a labelled dataset CSV.
 
-Usage:
-    python scripts/train_baseline.py path/to/labelled.csv backend/trained_models/tfidf_logreg_v1
-
-This trains and saves only. It does not create a held-out split or report accuracy.
+Every call refuses before reading anything, until consumed evaluation records can be reliably excluded.
+Exit code: always 1 (refused).
 """
 
 from __future__ import annotations
@@ -15,10 +13,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # make `backend` and `scripts` importable
 
 from backend.app.models.tfidf_baseline import TfidfBaseline  # noqa: E402
+from scripts.eval_pipeline import TRAINING_BLOCKED  # noqa: E402
 from scripts.validate_dataset import MIN_TRAINING_ROWS, DatasetReadError, load_dataset  # noqa: E402
 
 
 def main(argv: list[str] | None = None) -> int:
+    print(f"REFUSED: {TRAINING_BLOCKED}", file=sys.stderr)  # before parsing, so --help shows the reason too
+    return 1
     parser = argparse.ArgumentParser(description="Train the TF-IDF + Logistic Regression baseline.")
     parser.add_argument("csv_path", type=Path, help="labelled CSV: comment_id,text,language,sentiment")
     parser.add_argument("output_dir", type=Path, help="new folder for model.joblib and metadata.json")

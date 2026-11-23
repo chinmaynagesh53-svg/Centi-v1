@@ -5,6 +5,7 @@ Nothing here reads or prints comment text, so its outputs are safe to put in rep
 
 from __future__ import annotations
 
+import math
 from itertools import combinations
 
 import numpy as np
@@ -111,8 +112,8 @@ def distributions(df: pd.DataFrame, split: pd.Series) -> dict:
     return out
 
 
-def assess_adequacy(df: pd.DataFrame, split: pd.Series) -> list[str]:
-    """Reasons the held-out data is too small for a meaningful evaluation (empty = adequate)."""
+def assess_adequacy(df: pd.DataFrame, split: pd.Series, languages=SUPPORTED_LANGUAGES) -> list[str]:
+    """Reasons the held-out data is too small for a meaningful evaluation of `languages` (empty = adequate)."""
     reasons = []
     for name in ("validation", "test"):
         part = df[split == name]
@@ -121,7 +122,7 @@ def assess_adequacy(df: pd.DataFrame, split: pd.Series) -> list[str]:
             if n < MIN_EVAL_PER_LABEL:
                 reasons.append(f"{name} has {n} '{label}' record(s) (< {MIN_EVAL_PER_LABEL})")
     test = df[split == "test"]
-    for lang in SUPPORTED_LANGUAGES:
+    for lang in languages:
         lang_part = test[test["language"] == lang]
         if len(lang_part) < MIN_EVAL_PER_LANGUAGE:
             reasons.append(f"test has {len(lang_part)} '{lang}' record(s) (< {MIN_EVAL_PER_LANGUAGE})")
@@ -164,11 +165,16 @@ def compute_metrics(y_true: list[str], y_pred: list[str]) -> dict:
         per_class[label] = {"precision": precision, "recall": recall, "f1": f1,
                             "support": support, "predicted": predicted}
 
-    f1s = [c["f1"] for c in per_class.values()]
+    def macro(key):  # undefined if any class's value is undefined, never averaged over a silent 0
+        values = [c[key] for c in per_class.values()]
+        return None if None in values else sum(values) / len(values)
+
     return {
         "records": n,
         "accuracy": float(np.trace(cm)) / n if n else None,
-        "macro_f1": None if None in f1s else sum(f1s) / len(f1s),
+        "macro_precision": macro("precision"),
+        "macro_recall": macro("recall"),
+        "macro_f1": macro("f1"),
         "weighted_f1": (sum(c["f1"] * c["support"] for c in per_class.values() if c["support"]) / n
                         if n else None),
         "per_class": per_class,
@@ -190,3 +196,135 @@ def evaluate_predictions(df: pd.DataFrame, y_pred: list[str]) -> dict:
         per_language[lang] = (compute_metrics(df.loc[mask, "sentiment"].tolist(), y_pred[mask].tolist())
                               if mask.any() else None)
     return {"overall": overall, "mixed": overall["per_class"]["mixed"], "per_language": per_language}
+
+
+# --- Pre-registered evaluation metrics (P12; v1_en_p5_readiness_decisions.md §1, protocol §7-8) ---
+# New functions only: compute_metrics and the train-validate path above are unchanged.
+# Nothing here fits a calibrator or applies a threshold.
+
+WILSON_Z = 1.96
+# Binding point-estimate rules W1-W3, compared with >= exactly. W5 (CPU limits) is measured elsewhere.
+W1_MIN_ACCURACY = 0.90
+W2_MIN_RECALL = 0.85
+W3_MIN_MIXED_RECALL = 0.85
+W3_MIN_MIXED_PRECISION = 0.80
+CALIBRATION_BINS = 10
+LOG_LOSS_FLOOR = 1e-15  # same as run_experiment_m13: a true-class score of 0 costs 34.5, not infinity
+PROBA_SUM_TOLERANCE = 1e-4  # same as run_experiment_m13.check_proba
+
+
+def wilson_interval(k: int, n: int, z: float = WILSON_Z) -> list[float] | None:
+    """Wilson score interval [low, high] for k successes in n trials; None when n == 0 (nothing to estimate).
+
+    Same formula as scripts/run_experiment_m9.wilson, clamped to [0, 1]. Descriptive only, never a pass/fail rule (O1).
+    """
+    if not 0 <= k <= n:
+        raise ValueError(f"Wilson interval needs 0 <= k <= n, got k={k}, n={n}")
+    if not n:
+        return None
+    p = k / n
+    centre, half = p + z * z / (2 * n), z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
+    # clamped: rounding can give -2e-17 for k == 0 or 1 + 1e-16 for k == n
+    return [max(0.0, (centre - half) / (1 + z * z / n)), min(1.0, (centre + half) / (1 + z * z / n))]
+
+
+def wilson_intervals(metrics: dict) -> dict:
+    """Wilson 95% intervals for accuracy and each class's recall and precision, from compute_metrics output."""
+    cm = np.array(metrics["confusion_matrix"]["rows_true_columns_predicted"])
+    per_class = {}
+    for i, label in enumerate(SENTIMENT_LABELS):
+        tp = int(cm[i, i])
+        per_class[label] = {"recall": wilson_interval(tp, int(cm[i, :].sum())),
+                            "precision": wilson_interval(tp, int(cm[:, i].sum()))}
+    return {"z": WILSON_Z, "accuracy": wilson_interval(int(np.trace(cm)), int(cm.sum())), "per_class": per_class}
+
+
+def _rule(measured, threshold: float) -> dict:
+    # An undefined value (None) cannot meet a rule, so it fails rather than being skipped.
+    return {"measured": measured, "threshold": threshold, "passed": measured is not None and measured >= threshold}
+
+
+def preregistered_rule_verdicts(metrics: dict) -> dict:
+    """Pass/fail for binding rules W1-W3 on compute_metrics output, each with measured value and threshold.
+
+    "missed" names every failed rule (and, inside it, every failed check). W5 is not computed here.
+    """
+    pc = metrics["per_class"]
+    checks = {
+        "W1": {"accuracy": _rule(metrics["accuracy"], W1_MIN_ACCURACY)},
+        "W2": {f"{label}_recall": _rule(pc[label]["recall"], W2_MIN_RECALL) for label in SENTIMENT_LABELS},
+        "W3": {"mixed_recall": _rule(pc["mixed"]["recall"], W3_MIN_MIXED_RECALL),
+               "mixed_precision": _rule(pc["mixed"]["precision"], W3_MIN_MIXED_PRECISION)},
+    }
+    rules = {name: {"passed": all(c["passed"] for c in cs.values()), "checks": cs} for name, cs in checks.items()}
+    missed = [f"{name} ({', '.join(k for k, c in r['checks'].items() if not c['passed'])})"
+              for name, r in rules.items() if not r["passed"]]
+    return {"rules": rules, "passed": not missed, "missed": missed,
+            "note": "Point estimates compared with >=. W5 (CPU limits) is not computed here."}
+
+
+def check_probabilities(proba) -> np.ndarray:
+    """Return proba as an (n, 4) float array in SENTIMENT_LABELS column order; ValueError unless every row is a
+    valid probability vector (no NaN/inf, each value in [0, 1], row sum within 1e-4 of 1)."""
+    p = np.asarray(proba, dtype=float)
+    if p.ndim != 2 or p.shape[1] != len(SENTIMENT_LABELS):
+        raise ValueError(f"Probabilities must have shape (n, {len(SENTIMENT_LABELS)}) in order {SENTIMENT_LABELS}, "
+                         f"got {p.shape}")
+    if not np.isfinite(p).all() or (p < 0).any() or (p > 1).any() or (np.abs(p.sum(1) - 1) > PROBA_SUM_TOLERANCE).any():
+        raise ValueError("Probabilities are not valid probability vectors (NaN/inf, outside [0, 1] or rows not summing to 1)")
+    return p
+
+
+def calibration_metrics(y_true: list[str], proba) -> dict:
+    """Descriptive calibration (P-a, never a pass rule): ECE over 10 equal-width bins of the top-class score,
+    multiclass log loss (natural log, true-class score floored at 1e-15), multiclass Brier (sum over classes),
+    and the reliability table, which is also the "accuracy by confidence band" view.
+
+    Bins follow run_experiment_m13: [i/10, (i+1)/10), with a score of exactly 1.0 in the last bin. A record is
+    correct when its top-scoring class (first in label order on ties) is the true label.
+    """
+    p = check_probabilities(proba)
+    if len(y_true) != len(p):
+        raise ValueError(f"{len(y_true)} true labels but {len(p)} probability rows")
+    index = {label: i for i, label in enumerate(SENTIMENT_LABELS)}
+    if any(t not in index for t in y_true):
+        raise ValueError(f"Unknown true label; allowed: {SENTIMENT_LABELS}")
+    n = len(p)
+    if not n:
+        raise ValueError("No records: calibration metrics are undefined")
+    y = np.array([index[t] for t in y_true])
+    onehot = np.eye(len(SENTIMENT_LABELS))[y]
+    conf = p.max(1)
+    correct = p.argmax(1) == y
+    # Exact edges i/10 (np.linspace gives 0.30000000000000004, which would put a score of 0.3 in the bin below).
+    which = np.digitize(conf, np.arange(1, CALIBRATION_BINS) / CALIBRATION_BINS)
+    bins, ece = [], 0.0
+    for i in range(CALIBRATION_BINS):
+        m = which == i
+        k = int(m.sum())
+        b = {"bin": [i / CALIBRATION_BINS, (i + 1) / CALIBRATION_BINS], "records": k,
+             "mean_confidence": None, "accuracy": None}
+        if k:
+            acc, c = float(correct[m].mean()), float(conf[m].mean())
+            b |= {"mean_confidence": c, "accuracy": acc}
+            ece += k / n * abs(acc - c)
+        bins.append(b)
+    true_score = np.clip(p[np.arange(n), y], LOG_LOSS_FLOOR, 1.0)
+    return {"records": n, "ece": ece, "log_loss": float(-np.log(true_score).mean()),
+            "brier": float(((p - onehot) ** 2).sum(1).mean()), "reliability": bins,
+            "note": "Descriptive only; scores are uncalibrated model scores. No calibrator, no threshold."}
+
+
+def per_source_counts(source_ids: list[str], y_true: list[str]) -> dict:
+    """Record counts per source_decision_record_id and per source x true label (all four labels, zeros shown)."""
+    if len(source_ids) != len(y_true):
+        raise ValueError(f"{len(source_ids)} source IDs but {len(y_true)} true labels")
+    if any(not isinstance(s, str) or not s.strip() for s in source_ids):
+        raise ValueError("Every record needs a non-empty source_decision_record_id")
+    if any(t not in SENTIMENT_LABELS for t in y_true):
+        raise ValueError(f"Unknown true label; allowed: {SENTIMENT_LABELS}")
+    out = {}
+    for s in sorted(set(source_ids)):
+        labels = [t for sid, t in zip(source_ids, y_true) if sid == s]
+        out[s] = {"records": len(labels), "sentiment": {lb: labels.count(lb) for lb in SENTIMENT_LABELS}}
+    return {"records": len(source_ids), "per_source": out}

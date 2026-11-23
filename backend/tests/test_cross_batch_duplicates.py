@@ -47,6 +47,12 @@ class CrossBatchAuditTests(unittest.TestCase):
         return (self.write("pilot.csv", pilot_rows, REQUIRED_COLUMNS),
                 self.write("batch.csv", annotation_rows(batch_rows), ANNOTATION_COLUMNS))
 
+    def test_historical_schema_1_file_is_still_audited(self):
+        old = [r | {"permission_status": "pending"} for r in annotation_rows([("B-1", PILOT[0][1], "en", "", "pending")])]
+        pilot = self.write("pilot.csv", PILOT, REQUIRED_COLUMNS)
+        batch = self.write("old.csv", old, ANNOTATION_COLUMNS + ["permission_status"])
+        self.assertEqual(self.run_main(pilot, batch)[0], 1)  # the duplicate is still found
+
     def run_main(self, *paths):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -135,7 +141,7 @@ class CombinedDatasetBlockedTests(unittest.TestCase):
         self.assertTrue(any("Duplicate text" in e for e in validate(combined)[0]))
         with self.assertRaises(SplitError):
             split_dataset(combined)
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(RuntimeError, "Training is temporarily blocked"):  # refused for any data
             TfidfBaseline.train(combined)
 
     def test_combined_annotation_file_flags_both_copies(self):

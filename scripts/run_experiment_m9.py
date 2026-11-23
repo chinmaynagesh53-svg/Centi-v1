@@ -1,12 +1,8 @@
-"""M9 research experiment: train TF-IDF + LogReg and XLM-RoBERTa on the 196 single-annotator
-Twitter/X batch records. Experimental only: it never touches the canonical export or dataset.
+"""RETIRED M9 research experiment. The command line, main() and every stage refuse before reading or writing.
+It trained TF-IDF + LogReg and XLM-RoBERTa on the 196 single-annotator Twitter/X batch records.
+The module stays because other code imports its pure helpers, such as wilson().
 
-Usage (run the stages in order; each writes new files only, never overwrites):
-    python scripts/run_experiment_m9.py tfidf  artifacts/experiments/m9_single_review_196
-    python scripts/run_experiment_m9.py xlmr   artifacts/experiments/m9_single_review_196
-    python scripts/run_experiment_m9.py report artifacts/experiments/m9_single_review_196
-
-Data: the TWX196- rows of the duplicates-resolved working file, label = label_1 (the user's own,
+Historical data: the TWX196- rows of the duplicates-resolved working file, label = label_1 (the user's own,
 single-annotator label). Pilot rows are excluded (8 rejected duplicates; 56 lack provenance).
 Console output and reports contain IDs, counts and metrics only, never comment text.
 """
@@ -38,7 +34,7 @@ from backend.app.services.evaluation import (  # noqa: E402
     DEFAULT_RATIOS, DEFAULT_SEED, SPLITS, assess_adequacy, distributions, evaluate_predictions, find_leakage,
     split_dataset,
 )
-from scripts.evaluate_baseline import _metrics_md, _round  # noqa: E402
+from scripts.evaluate_baseline import EvaluationRefused, _metrics_md, _round  # noqa: E402
 from scripts.validate_dataset import SENTIMENT_LABELS, SUPPORTED_LANGUAGES, validate  # noqa: E402
 
 ANN = ROOT / "data" / "annotations"
@@ -63,6 +59,10 @@ TRAIN_SEED = DEFAULT_SEED
 # Finished experiments: never write into them (not even new files). Reproduce into a new folder.
 HISTORICAL = [ROOT / "artifacts" / "experiments" / n
               for n in ("m9_single_review_196", "m10_error_analysis", "m11_tfidf_investigation")]
+
+
+RETIRED = ("The M9-M11 experiments and their artifact checker are retired. Use eval_pipeline.py for current work; "
+           "no fresh independent evaluation set exists yet.")
 
 
 class IntegrityError(AssertionError):
@@ -129,6 +129,7 @@ def wilson(k: int, n: int, z: float = 1.96) -> list[float] | None:
 
 def build_dataset() -> tuple[pd.DataFrame, pd.DataFrame]:
     """Return (dataset, manifest). Source files are only read. Asserts every selection rule."""
+    raise EvaluationRefused(RETIRED)
     read = lambda p: pd.read_csv(p, dtype=str, keep_default_na=False)  # noqa: E731
     work, batch = read(WORK), read(BATCH)
     require(work["comment_id"].is_unique and len(work) == 260, 'work["comment_id"].is_unique and len(work) == 260')
@@ -173,6 +174,7 @@ def build_dataset() -> tuple[pd.DataFrame, pd.DataFrame]:
 
 def load_split(out: Path, df: pd.DataFrame) -> pd.Series:
     """Re-read the saved split and check it still matches the data and the seeded split."""
+    raise EvaluationRefused(RETIRED)
     saved = pd.read_csv(out / "split_manifest.csv", dtype=str, keep_default_na=False).set_index("comment_id")
     split = saved.loc[df["comment_id"], "split"].set_axis(df.index)
     require(len(saved) == len(df) and (split == split_dataset(df, seed=SPLIT_SEED)).all(), 'len(saved) == len(df) and (split == split_dataset(df, seed=SPLIT_SEED)).all()')
@@ -181,6 +183,7 @@ def load_split(out: Path, df: pd.DataFrame) -> pd.Series:
 
 
 def stage_tfidf(out: Path) -> None:
+    raise EvaluationRefused(RETIRED)
     if out.exists():
         sys.exit(f"ERROR: {out} already exists; choose a new folder")
     df, manifest = build_dataset()
@@ -221,6 +224,7 @@ def stage_tfidf(out: Path) -> None:
 
 
 def stage_xlmr(out: Path) -> None:
+    raise EvaluationRefused(RETIRED)
     import psutil
     import torch
     from huggingface_hub import snapshot_download
@@ -365,6 +369,7 @@ LIMITATIONS = [
 
 
 def stage_report(out: Path) -> None:
+    raise EvaluationRefused(RETIRED)
     df, manifest = build_dataset()
     split = load_split(out, df)
     models = {}
@@ -482,6 +487,7 @@ def render(r: dict) -> str:
 
 
 def main() -> None:
+    raise EvaluationRefused(RETIRED)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -495,4 +501,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(f"ERROR: {RETIRED}")  # before argument parsing, so --help shows the reason too

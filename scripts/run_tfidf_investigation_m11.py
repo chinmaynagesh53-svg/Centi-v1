@@ -1,10 +1,5 @@
-"""M11: why TF-IDF + LogReg is weak on English, a validation-only TF-IDF check, and XLM-R reliability
-across the four existing M9/M10 runs. Reads M9/M10 only. Outputs IDs and aggregate numbers, never text.
-
-Usage: python scripts/run_tfidf_investigation_m11.py artifacts/experiments/m11_tfidf_investigation
-
-No transformer training. The test split is used only after the TF-IDF configuration has been chosen
-on validation data (selection.json is written before any test prediction of a candidate is made).
+"""RETIRED M11: TF-IDF investigation over the M9/M10 runs. The command line, main() and every step that reads,
+fits, scores or writes refuse. make() stays: it only builds an unfitted pipeline.
 """
 import argparse
 import hashlib
@@ -66,6 +61,7 @@ def markers(raw: str) -> dict:
 
 
 def stream_hashes(base: Path) -> dict:
+    raise m9.EvaluationRefused(m9.RETIRED)
     out = {}
     for p in sorted(base.rglob("*")):
         if p.is_file():
@@ -75,6 +71,7 @@ def stream_hashes(base: Path) -> dict:
 
 
 def read(p: Path) -> pd.DataFrame:
+    raise m9.EvaluationRefused(m9.RETIRED)
     return pd.read_csv(p, dtype=str, keep_default_na=False)
 
 
@@ -84,6 +81,7 @@ def verify_runs(df: pd.DataFrame) -> tuple[dict, dict]:
     """Check every run's manifests and predictions against the dataset and its seeded split.
 
     Returns (split per split seed, verification facts)."""
+    raise m9.EvaluationRefused(m9.RETIRED)
     facts, splits = {}, {}
     cfg = json.loads((M9 / "training_config.json").read_text(encoding="utf-8"))
     for rel, h in cfg["reproducibility"]["source_sha256"].items():
@@ -116,6 +114,7 @@ def parts(df, split):
 def check_baseline_reproduces(df, splits) -> dict:
     """Retrain the unchanged baseline per split; predictions must equal the saved ones (deterministic).
     Also reload the saved M9 model: inference through the stored pipeline must give the same labels."""
+    raise m9.EvaluationRefused(m9.RETIRED)
     out = {}
     for name, s, _t, d in RUNS:
         pr = parts(df, splits[s])
@@ -139,6 +138,7 @@ def check_baseline_reproduces(df, splits) -> dict:
 
 def diagnostics(df, split) -> tuple[pd.DataFrame, dict, Pipeline]:
     """Per-record and per-language statistics of the baseline representation for one split."""
+    raise m9.EvaluationRefused(m9.RETIRED)
     pr = parts(df, split)
     pipe = build_pipeline().fit(pr["train"]["text"].tolist(), pr["train"]["sentiment"].tolist())
     vec, clf = pipe["tfidf"], pipe["clf"]
@@ -237,6 +237,7 @@ def make(name: str) -> Pipeline:
 
 
 def scores(part: pd.DataFrame, pred: list[str]) -> dict:
+    raise m9.EvaluationRefused(m9.RETIRED)
     ev = evaluate_predictions(part, pred)
     en = ev["per_language"]["en"]
     return {"accuracy": ev["overall"]["accuracy"], "macro_f1": ev["overall"]["macro_f1"],
@@ -245,6 +246,7 @@ def scores(part: pd.DataFrame, pred: list[str]) -> dict:
 
 
 def run_validation_experiments(df, splits, out: Path) -> dict:
+    raise m9.EvaluationRefused(m9.RETIRED)
     exp = out / "validation_experiments"
     exp.mkdir()
     m9.write_json(exp / "configs.json", {"configs": {k: {kk: list(vv) if isinstance(vv, tuple) else vv
@@ -289,6 +291,7 @@ def run_validation_experiments(df, splits, out: Path) -> dict:
 # ---------------------------------------------------------------- XLM-R reliability over the four runs
 
 def run_rows(df) -> pd.DataFrame:
+    raise m9.EvaluationRefused(m9.RETIRED)
     rows = []
     for name, s, t, d in RUNS:
         for k in m10.MODELS:
@@ -324,6 +327,7 @@ def md_table(rows: list[dict], cols: list[str]) -> str:
 
 
 def main() -> None:
+    raise m9.EvaluationRefused(m9.RETIRED)
     ap = argparse.ArgumentParser()
     ap.add_argument("out", type=Path)
     out = ap.parse_args().out.resolve()
@@ -624,4 +628,4 @@ LIMITATIONS = [
 ]
 
 if __name__ == "__main__":
-    main()
+    sys.exit(f"ERROR: {m9.RETIRED}")  # before argument parsing, so --help shows the reason too

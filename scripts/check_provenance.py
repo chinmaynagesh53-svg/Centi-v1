@@ -14,6 +14,8 @@ With --redaction-log (made by privacy_review.py), a record whose text differs on
 logged redaction still traces: the source text must hash to the log's original_text_sha256 and the
 working text to its new_text_sha256. Any other difference is still reported.
 
+Schema 3 working files are accepted like schema 2. Files in historical annotation schema 1 are accepted too: tracing is read-only and grants no eligibility.
+
 Prints counts, comment IDs and the sha256 of each file, never comment text. Nothing is written.
 Exit codes: 0 = every record traces, 1 = problems found, 2 = a file is missing or unreadable.
 """
@@ -30,7 +32,8 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))  # make `backend` and `scripts` importable
 
-from backend.app.services.annotation import ANNOTATION_COLUMNS, REJECTED  # noqa: E402
+from backend.app.services.annotation import (ANNOTATION_COLUMNS, HISTORICAL_V1_COLUMNS, REJECTED,  # noqa: E402
+                                             SCHEMA3_COLUMNS, require_schema3_notes)
 from scripts.validate_dataset import REQUIRED_COLUMNS, DatasetReadError, load_dataset  # noqa: E402
 
 ORIGIN = r"^from ([^|]+?)(?: \||$)"  # the prefix transfer writes into notes
@@ -42,13 +45,16 @@ def trace(work: pd.DataFrame, sources: dict[str, pd.DataFrame],
 
     redactions: a privacy_review.py log; logged text changes with matching hashes are not problems.
     """
-    if sorted(work.columns) != sorted(ANNOTATION_COLUMNS):
+    annotation = (sorted(ANNOTATION_COLUMNS), sorted(HISTORICAL_V1_COLUMNS), sorted(SCHEMA3_COLUMNS))
+    if sorted(work.columns) not in annotation:
         raise DatasetReadError("the working file must have the annotation template's columns")
     for name, src in sources.items():
-        if sorted(src.columns) not in (sorted(ANNOTATION_COLUMNS), sorted(REQUIRED_COLUMNS)):
+        if sorted(src.columns) not in (*annotation, sorted(REQUIRED_COLUMNS)):
             raise DatasetReadError(f"{name}: unexpected columns")
     if redactions is not None and not {"comment_id", "original_text_sha256", "new_text_sha256"} <= set(redactions):
         raise DatasetReadError("the redaction log must come from privacy_review.py")
+    for df in (work, *sources.values()):
+        require_schema3_notes(df)  # a Schema3NotesError is a DatasetReadError
     ids = work["comment_id"].str.strip()
     origin = work["notes"].str.extract(ORIGIN, expand=False).fillna("")
     problems: dict[str, list[str]] = {}

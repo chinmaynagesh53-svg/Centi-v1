@@ -4,11 +4,14 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from pydantic import ValidationError
 
+from backend.app.models import tfidf_baseline as tf, xlm_roberta as xr
 from backend.app.models.tfidf_baseline import METADATA_FILE, MODEL_FILE, TfidfBaseline, preprocess
 from backend.app.schemas.sentiment import Prediction
+from scripts import eval_pipeline as ep
 from synthetic_data import training_frame
 
 LABELS = {"positive", "negative", "neutral", "mixed"}
@@ -17,7 +20,8 @@ LABELS = {"positive", "negative", "neutral", "mixed"}
 class TfidfBaselineTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.model = TfidfBaseline.train(training_frame())
+        frame = training_frame()
+        cls.model = TfidfBaseline(tf.build_pipeline().fit(frame["text"].tolist(), frame["sentiment"].tolist()))
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -46,24 +50,17 @@ class TfidfBaselineTests(unittest.TestCase):
                 self.model.predict(bad)
         self.assertEqual(self.model.predict([]), [])
 
-    def test_training_rejects_invalid_label(self):
-        df = training_frame()
-        df.loc[0, "sentiment"] = "happy"
-        with self.assertRaisesRegex(ValueError, "Invalid sentiment label"):
-            TfidfBaseline.train(df)
-
-    def test_training_rejects_missing_class_and_column(self):
-        df = training_frame()
-        with self.assertRaisesRegex(ValueError, "no records for label.*mixed"):
-            TfidfBaseline.train(df[df["sentiment"] != "mixed"])
-        with self.assertRaisesRegex(ValueError, "Missing required column"):
-            TfidfBaseline.train(df.drop(columns=["language"]))
-
-    def test_training_rejects_duplicate_text(self):
-        df = training_frame()
-        df.loc[1, "text"] = df.loc[0, "text"].upper()
-        with self.assertRaisesRegex(ValueError, "Duplicate text"):
-            TfidfBaseline.train(df)
+    def test_direct_training_refuses_before_any_side_effect(self):
+        for model_class, options in ((TfidfBaseline, {}), (TfidfBaseline, {"C": 0.5}), (tf.TfidfLinearSvm, {}),
+                                     (xr.XlmRoberta, {}), (xr.XlmRoberta, {"config": {}})):
+            blocked = mock.Mock(side_effect=AssertionError("side effect before refusal"))
+            with (self.subTest(model=model_class.__name__, options=options),
+                  mock.patch.multiple(tf, validate=blocked, build_pipeline=blocked),
+                  mock.patch.multiple(xr, validate=blocked, load_base=blocked)):
+                with self.assertRaises(RuntimeError) as caught:
+                    model_class.train(object(), **options)
+                self.assertEqual(str(caught.exception), ep.TRAINING_BLOCKED)
+                blocked.assert_not_called()
 
     def test_preprocessing_is_consistent(self):
         self.assertEqual(preprocess("  Great  PRODUCT\n"), "great product")
