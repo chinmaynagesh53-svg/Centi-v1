@@ -73,3 +73,22 @@ Their content in Git is unchanged, and the working tree is clean now.
 - If it is pinned, the pin would be the path and SHA-256 in §1. Editing or losing the local result file breaks that
   pin.
 - Running W5 does not authorise the independent evaluation.
+
+## 6. Owner decisions (added 2026-11-24)
+
+Sections 1 to 5 above, and the **Status** line at the top, are unchanged. They describe the record as it stood when
+it was first written on 2026-11-24, when the owner had **not** confirmed the machine or accepted the deviation. This
+section records two later owner approvals, both given on 2026-11-24. An AI coding assistant wrote it from those
+approvals. It is not a signature.
+
+| # | Owner decision (2026-11-24) |
+|---|---|
+| 1 | The owner confirms that the i3-1005G1 laptop that produced the result in §1 is the project's designated i3-1005G1 test machine, as required by P-d and decision 3 of the W5 statistic decision. |
+| 2 | The owner accepts the procedural deviation described in §3. The run still took place before step 4 was complete, and this acceptance does not change that fact. The uncertainty noted in §4 is kept: it was not verified whether the working tree held uncommitted changes to the imported files during the run. |
+
+What these decisions do not do:
+
+- They do not pin the result. No P5 exists, and these decisions create, approve or date none. Pinning the result in
+  §1 is a separate step for P5.
+- They change no threshold, method or other decision, and authorise no benchmark rerun.
+- Running W5 does not authorise the independent evaluation, and neither do these decisions.
