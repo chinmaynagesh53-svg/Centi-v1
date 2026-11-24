@@ -68,9 +68,11 @@ duplicates, privacy exclusions, rejections and label imbalance.
 The source file's SHA-256 is recorded on arrival, before any processing.
 
 **Not acceptable:**
-- automated scraping, crawling or harvesting by the Centi project, or by anyone collecting for it, whatever the tool
-  is called;
-- comments in an unpublished file that were gathered with automated tools. The only crawled data that is
+- automated scraping, crawling or harvesting by Centi's own website, backend or unattended systems, whatever the tool
+  is called. Automated extraction personally operated by an individual collecting data for the project is
+  permitted, subject to source approval and provenance;
+- comments in an unpublished file that were gathered with automated tools, unless the extraction was personally
+  operated by an individual collecting for the project, as permitted above. The only other crawled data that is
   acceptable is a published dataset whose original researchers documented their crawl;
 - copies of a published dataset from anywhere other than its original distributor (mirrors, re-uploads,
   aggregators);
@@ -379,7 +381,7 @@ reported and are never pass/fail rules.
 | # | Prerequisite | Who | Status |
 |---|---|---|---|
 | P1 | Working criteria W1–W8 set (2026-11-22); proposals P-a to P-f and open decisions O1–O6 decided | owner | W1–W8 COMPLETED for planning. **2026-11-23 (`v1_en_p5_readiness_decisions.md`):** W1–W3 and W5 binding; P-a (descriptive only), P-b, P-c, P-d, P-f, O1, O2, O3 and O4 decided. P-e, O5 and O6 still open |
-| P2 | Each English source is approved in its own source decision record, giving the result `primary` or `supplementary only`. The record covers original provenance, usage terms with the owner's assessment, AI exposure and contamination. The source is obtained by a permitted route (§2), with no automated collection by or for the project, and its distributor or supplier, acquisition date and SHA-256 are recorded | owner | BLOCKED (no source approved) |
+| P2 | Each English source is approved in its own source decision record, giving the result `primary` or `supplementary only`. The record covers original provenance, usage terms with the owner's assessment, AI exposure and contamination. The source is obtained by a permitted route (§2), with no automated collection by Centi's own website, backend or unattended systems (extraction personally operated by an individual collecting for the project is permitted under §2), and its distributor or supplier, acquisition date and SHA-256 are recorded | owner | BLOCKED (no source approved) |
 | P3 | Withdrawn by `docs/decisions/permission_workflow_removal.md` (number kept for references) | — | NOT APPLICABLE |
 | P4 | Two independent annotators (different people) and an adjudicator are available | owner | BLOCKED (not arranged) |
 | P5 | The pre-registration file freezes the single primary candidate, any calibrator and threshold, and the rules, with hashes, **before** the set is frozen (section 6); this includes a production-provenance decision for XLM-R. That decision was made on 2026-11-23 (O4 split): XLM-R's evaluation identity and research-readiness checks (O4(a)) must pass before pre-registration; production provenance (O4(b)) gates production approval only. The file must also pin the SHA-256 of the scoring, preprocessing, tokenisation and metric code, including the loader and model wrapper (`docs/decisions/xlmr_tv_v1_en_01_code_version_limitation.md`). **2026-11-23:** the rules, the fixed code manifest with the commit SHA (Q1), the W5 method, "balanced-set accuracy", and "none" for calibrator, threshold and supplementary set are decided (`v1_en_p5_readiness_decisions.md`). P5 is dated after P11–P13 and before the freeze | owner + engineering | NOT ATTEMPTED (O4 decided; O4(a) PASSED 2026-11-23, `artifacts/evaluations/xlmr_tv_v1_en_01/o4a_readiness_20261123/05_record.md`; rules decided 2026-11-23; no pre-registration file exists). **2026-11-24 (owner decisions B3, B4):** P5's `set_id` is `centi_v1_en_independent_01` and the P5 file will be stored in `docs/decisions/`; O4(a) rerun against the current `scripts/classify_csv.py` (`06df0bfd…75b0`, changed in `83715a8` after the first run): **PASSED** 2026-11-24, `artifacts/evaluations/xlmr_tv_v1_en_01/o4a_readiness_20261124/05_record.md` (manifest SHA-256 `002146c2…0fbb`). Still no pre-registration file |

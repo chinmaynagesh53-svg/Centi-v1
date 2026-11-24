@@ -21,13 +21,15 @@ process stays blocked by the prerequisites in protocol §11.
    - A bulk file supplied by the owner or by any other person.
    - A published dataset, obtained from its original distributor.
 3. **What stays prohibited.**
-   - Automated scraping, crawling or harvesting by the Centi project, or by anyone collecting for it, whatever the
-     tool is called.
+   - Automated scraping, crawling or harvesting by Centi's own website, backend or unattended systems, whatever the
+     tool is called. Automated extraction personally operated by an individual collecting data for the project is
+     permitted, subject to source approval and provenance (decisions 6 and 7).
    - Copies of a published dataset from anywhere other than its original distributor.
    - AI-generated, templated, translated or rewritten comments, and synthetic records.
 4. **Original crawling.** A published dataset stays acceptable when its original researchers collected it by
    crawling, provided that method is documented. This exception covers published datasets only. Comments in an
-   unpublished file that were gathered with automated tools stay not acceptable, as before.
+   unpublished file that were gathered with automated tools stay not acceptable, unless the extraction was
+   personally operated by an individual collecting for the project, as permitted under decision 3.
 5. **Dates.** Three dates are kept separately, and `unknown` is allowed where the source doesn't document them.
    Dates are never estimated or invented.
    - `collection_date` holds the **post date** (when the comment was written or posted), as before.
@@ -122,7 +124,9 @@ Earlier wording is kept in `artifacts/backups/evaluation_sources_revision_202611
    - A documented original collection *period* goes in `provenance_notes`, and the date field is `unknown`.
    - A manifest records every contributing source's record ID, file SHA-256 and usage-terms line.
    - Each set (primary and supplementary) is evaluated once.
-   - The prohibition reads "by or for the project" everywhere.
+   - The prohibition reads "by or for the project" everywhere. (Amended 2026-11-24: the prohibition now covers
+     Centi's own website, backend or unattended systems; extraction personally operated by an individual collecting
+     for the project is permitted, subject to source approval and provenance. See decision 3.)
    - Privacy review is complete before any annotator sees a record.
    - The per-source disclosure line is written by hand into reports, and by the P6 freeze change into manifests.
    - The duplicate screen covers all evaluation sources and both sets.
@@ -130,10 +134,13 @@ Earlier wording is kept in `artifacts/backups/evaluation_sources_revision_202611
 
 ## Not decided here
 
-- Whether any candidate source (the 412-row `Reviews.csv`, the dataset referred to as 393 records, or the Hu–Liu
-  corpus) is eligible. Each needs its own source decision record and owner approval.
-- The open owner decisions on the 412-row file, including whether the extraction tool used to obtain it counts as
-  automated collection by the project.
+- Whether the other candidate sources (the dataset referred to as 393 records, or the Hu–Liu corpus) are eligible.
+  Each needs its own source decision record and owner approval.
+- Formal approval of the 412-row `X product and service reviews with sentiment labels - Reviews.csv` (XPS412). The
+  owner personally operated the extraction tool to collect the Twitter data (owner confirmation, 2026-11-24). This
+  acquisition method is approved in principle under decision 3, and the owner has accepted the source as eligible in
+  principle. Its formal source decision record, usage-terms assessment, record-level provenance and every other
+  protocol safeguard remain outstanding. No independent evaluation has been performed.
 - The previously exposed `fresh_v1_en_400` incident, which is handled separately.
 - The P8 design points listed in the checklist §4 (mapping review columns back to the master file, where
   `collection_method` comes from, and how tools tell schema 2 from schema 3).

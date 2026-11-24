@@ -33,7 +33,7 @@ A filled record does not approve the source. Approval is section 9, signed off b
 | Original collector | <researchers, organisation or person (role only)> or `unknown` |
 | Original platform(s) or site(s) | <name(s)> or `unknown` |
 | Collection method | <manual copy / platform export / documented crawl / other> |
-| Automated collection by or for the Centi project? | `no` is required. `yes` makes the source ineligible |
+| Automated collection by the Centi project? | `none` / `personally operated extraction` (an individual collecting for the project ran the tool themselves; name the tool and the operator's role) / `Centi system` (Centi's own website, backend or unattended system). `Centi system` makes the source ineligible. Personally operated extraction is permitted only with this approved record and record-level provenance (sources revision, decision 3) |
 | Automated collection by others | <none / documented crawl in a published dataset (cite) / undocumented>. Only a documented crawl in a **published** dataset is acceptable |
 | Selection rule used by the original collector | <description> or `unknown` |
 | `original_collection_date` | <YYYY-MM-DD> or `unknown` |
