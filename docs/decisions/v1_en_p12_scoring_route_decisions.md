@@ -45,3 +45,13 @@ An AI coding assistant wrote this from that answer. It is not a signature.
 |---|---|
 | 4a | The original training run record stays byte-for-byte unchanged. P5's existing `run_record` {path, sha256, normaliser} may reference an immutable evaluation-run companion record (`centi-run-record-companion/1`: `format`, `created`, `run_record` {path, sha256} of the original, `leakage_normaliser`), so the P5 schema is unchanged. `leakage_normaliser` names `normalise_for_duplicates` strictly as the evaluation-time leakage normaliser. The route checks both hashes (P5 → companion, companion → original) and reads IDs and normalised-text hashes from the original only. An original that names another normaliser still refuses. No companion has been written for any real run record |
 | 4b | The loaded-module tripwire also runs after metrics are computed, immediately before `evaluation.json` is published |
+
+## Addendum 2026-11-24: commit check (owner decision B2)
+
+Owner decision B2 of 2026-11-24. Added on that date. It amends decision E and does not reword it; sections 1 and 2
+and the 2026-11-23 addendum stay as written. An AI coding assistant wrote this from the owner's instruction. It is not
+a signature.
+
+| # | Decision |
+|---|---|
+| E1 | Step 4 no longer requires `HEAD` to equal P5's pinned commit. It requires that commit to be an ancestor of `HEAD` (`git merge-base <commit> HEAD` equals the commit). Pinned-file integrity is still enforced: every `.py` file under `backend/app/` and `scripts/` must hash to its P5 value with none added or removed, and `git status --porcelain` must list no pinned file. A change to any pinned file still needs a recorded owner decision and a new P5 file, never an override flag. Implemented in `scripts/preregistered_route.py` (`check_code`) with synthetic tests, committed in `4a22958`. The design text in `docs/evaluation/v1_en_scoring_route_design.md` (§ step 4 and question E) is not edited; this addendum supersedes its `HEAD` equality wording |
