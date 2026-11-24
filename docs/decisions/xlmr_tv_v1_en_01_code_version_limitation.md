@@ -59,3 +59,26 @@ the difference.
   historical record; they stay as written on their dates;
 - meet O4(b), select the model, approve it for production, or grant permission, a licence or a redistribution right;
 - apply to any other checkpoint, epoch, retrained model or calibrator.
+
+## 4. Addendum, 2026-11-24: line-ending normalization (historical clarification)
+
+**Date:** 2026-11-24. Added on that date. Sections 1 to 3 above are unchanged and keep their 2026-11-23 meaning.
+**Authority:** the project owner's approval of 2026-11-24 to record this clarification. An AI coding assistant wrote
+it from that instruction. It is not a signature. It changes no decision in this record.
+
+On 2026-11-24 the working copies of tracked Python files were converted from CRLF to LF line endings, and
+`.gitattributes` (`*.py text eol=lf`) was committed in `b32eaf2`. The committed Python source did not change: every
+file's Git blob is the same before and after, and its on-disk bytes now equal that blob exactly. Only the SHA-256 of
+the on-disk bytes changed, because the earlier hashes were taken over CRLF bytes.
+
+| File | Git blob (commit `83715a8`) | SHA-256 before, CRLF on disk | SHA-256 after, LF on disk |
+|---|---|---|---|
+| `backend/app/models/xlm_roberta.py` | unchanged | `540a48655b479ab0528d40f1f0adf469444cc8017504e63fc74bd58ad49ce2a8` | `d9f91d42da277b904cce2124ddd560b9a3663d002b3e153530a411e05a4147ba` |
+| `scripts/classify_csv.py` | unchanged | `06df0bfd60dc0daa80d0ecd88da8eaa14cd02f45cf099646cac14466d39775b0` | `781b90a6554ce854e56827beda6af7dd6c5de7e65a5a979d879c0c098f343692` |
+
+- The `xlm_roberta.py` hash `540a4865…` in sections 1 and 2.3 is the CRLF form of the same committed source.
+- The `classify_csv.py` hash `a9f92aea…` in section 2.3 is not affected by this normalization. It was already superseded
+  by the O4(a) rerun of 2026-11-24 (owner decision B4), which pinned `06df0bfd…`, the CRLF form shown above.
+- `backend/app/models/loader.py` was already LF on disk; its hash `80da4b5d…` is unchanged.
+- The Git-ignored O4(a) readiness records are left as written. Their hashes were correct for the bytes on disk when
+  they were taken.
