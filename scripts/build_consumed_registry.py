@@ -16,6 +16,13 @@ the registry's sha256 and the companion's path only. Every input and output must
 Every --source must repeat its SOURCES entry exactly: inventory ID, path, expected count (or "unknown") and the
 labelled hash. All 46 are required. Redaction logs are not arguments: REDACTION_LOGS is the only selection.
 
+Reproducibility rebuild (Phase 2 step 5): the same command with --output naming a new registry path and
+--companion-output a new companion path, both inside the repository, fresh, and in folders that already exist. The
+paths are never written into the registry, so identical inputs give identical registry bytes:
+
+    ... --output data/consumed/rebuild/consumed_registry_v1.json \\
+        --companion-output data/consumed/rebuild/consumed_registry_v1.build.json
+
 Before pinning, the owner runs the read-only check (Phase 2 step 5a); it reads no source or log file and never
 edits PINS:
 
@@ -173,6 +180,20 @@ def outputs(version: int) -> tuple[Path, Path]:
     """(registry, companion): the only places the decision allows them."""
     return (ROOT / "data" / "consumed" / f"consumed_registry_v{version}.json",
             ROOT / "docs" / "provenance" / f"consumed_registry_v{version}.build.json")
+
+
+def destinations(version: int, output, companion_output=None) -> tuple[Path, Path]:
+    """(registry, companion) to write. Without companion_output: outputs(version), and output must name that registry.
+    With it (reproducibility rebuild, step 5): any two different paths inside the repository. Never in the registry."""
+    registry, record = outputs(version)
+    if companion_output is None:
+        if _rel(output) != _rel(registry):
+            raise BuildError(f"output must be {_rel(registry)}, or give --companion-output for a reproducibility build")
+        return registry, record
+    registry, record = ROOT / _rel(output), ROOT / _rel(companion_output)
+    if _rel(registry).casefold() == _rel(record).casefold():  # casefold: one file on Windows
+        raise BuildError("the registry and companion outputs are the same file")
+    return registry, record
 
 
 def _check_name(path: Path) -> None:
@@ -347,17 +368,22 @@ def build(sources, version: int, created: str, decision: str) -> tuple[bytes, di
     return raw, {"hash_counts": hash_counts, "sources": used, "redaction_logs": read_logs}
 
 
-def _command(version: int, created: str, decision: str, sources) -> list[str]:
+def _command(version: int, created: str, decision: str, sources, output: str | None = None,
+             companion_output: str | None = None) -> list[str]:
     command = ["--version", str(version), "--date", created, "--decision", decision]
     for s in sources:
         expected = "unknown" if s["expected_records"] is None else str(s["expected_records"])
         command += ["--source", s["name"], s["path"], expected, f"{s['hash_check']}:{s['expected_sha256']}"]
-    return command + ["--output", _rel(outputs(version)[0])]
+    command += ["--output", output or _rel(outputs(version)[0])]
+    return command + (["--companion-output", companion_output] if companion_output else [])
 
 
-def companion(raw: bytes, evidence: dict, version: int, created: str, decision: str) -> bytes:
-    """The committed build record: no text, label, ID or record hash. Its command uses repository-relative paths."""
-    registry = _rel(outputs(version)[0])
+def companion(raw: bytes, evidence: dict, version: int, created: str, decision: str, output=None,
+              companion_output=None) -> bytes:
+    """The committed build record: no text, label, ID or record hash. Its command uses repository-relative paths.
+    output/companion_output as in destinations(); a reproducibility build records its own paths."""
+    path, record = destinations(version, output or outputs(version)[0], companion_output)
+    registry = _rel(path)
     return cr.canonical_bytes({
         "format": BUILD_FORMAT, "version": version, "created": {"date": created, "decision": decision},
         "registry": {"path": registry, "sha256": cr.sha256(raw), "counts": json.loads(raw)["counts"]},
@@ -365,19 +391,18 @@ def companion(raw: bytes, evidence: dict, version: int, created: str, decision: 
         "redaction_logs": evidence["redaction_logs"],
         "builder": {"path": BUILDER, "sha256": cr.sha256(Path(__file__).read_bytes())},
         "runtime": {"python": platform.python_version(), "pandas": pd.__version__},
-        "command": _command(version, created, decision, evidence["sources"])})
+        "command": _command(version, created, decision, evidence["sources"], registry,
+                            None if companion_output is None else _rel(record))})
 
 
-def write(raw: bytes, build_record: bytes, output: Path, version: int) -> tuple[str, str]:
-    """Companion first, then registry; neither is overwritten and no folder is created.
-    Returns (registry sha256, companion's repository-relative path)."""
-    registry, record = outputs(version)
-    if _rel(output) != _rel(registry):
-        raise BuildError(f"output must be {_rel(registry)}")
+def write(raw: bytes, build_record: bytes, output: Path, version: int, companion_output=None) -> tuple[str, str]:
+    """Companion first, then registry; neither is overwritten and no folder is created. Both destinations are checked
+    before either is written. Returns (registry sha256, companion's repository-relative path)."""
+    registry, record = destinations(version, output, companion_output)
     if registry.exists() or record.exists():
         raise BuildError("the registry or its companion already exists; neither is ever overwritten")
     if not registry.parent.is_dir() or not record.parent.is_dir():
-        raise BuildError("data/consumed or docs/provenance does not exist; create it first")
+        raise BuildError(f"{_rel(registry.parent)} or {_rel(record.parent)} does not exist; create it first")
     try:
         with open(record, "xb") as f:
             f.write(build_record)
@@ -415,6 +440,39 @@ def _builder_committed() -> bool:
                    for args in (["ls-files", "--error-unmatch"], ["diff", "--quiet", "HEAD"]))
     except (OSError, subprocess.SubprocessError):
         return False
+
+
+# Approved historical builders (docs/decisions/consumed_registry.md, Step 5a): (full commit id, sha256 of BUILDER
+# at that commit). Only these are trusted; history is never searched for a matching hash.
+ACCEPTED_BUILDERS = (("4473f84bcde7c73b7766cf17136ed5b30db47f69",
+                      "42ba2399cdc197c6220dcf7fba9fa52eb803c4653b464c52985d0599a2579a2d"),)
+
+
+def _git(repo: str, *args: str) -> bytes | None:
+    """stdout of a successful git command, or None on any failure (fail closed)."""
+    try:
+        p = subprocess.run(["git", "--no-replace-objects", "-C", repo, *args], capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return p.stdout if p.returncode == 0 and type(p.stdout) is bytes else None
+
+
+def _historical_builder(digest) -> bool:
+    """digest is the BUILDER hash of an allowlisted commit that is an ancestor of HEAD, read from git's objects."""
+    if not all(type(c) is str and len(c) == 40 and set(c) <= set("0123456789abcdef") and cr._is_hash(h)
+               for c, h in ACCEPTED_BUILDERS):
+        return False  # a malformed allowlist trusts nothing
+    repo = str(Path(__file__).resolve().parents[1])
+    for commit, expected in ACCEPTED_BUILDERS:
+        if digest != expected:
+            continue
+        resolved = _git(repo, "rev-parse", "--verify", "--end-of-options", commit + "^{commit}")
+        if (resolved is None or resolved.strip() != commit.encode()
+                or _git(repo, "merge-base", "--is-ancestor", "--end-of-options", commit, "HEAD") is None):
+            return False
+        blob = _git(repo, "cat-file", "blob", "--end-of-options", f"{commit}:{BUILDER}")
+        return blob is not None and cr.sha256(blob) == expected
+    return False
 
 
 def _read_only(path: Path, what: str) -> bytes:
@@ -486,9 +544,11 @@ def verify(version: int) -> str:
             or (s["expected_records"] is not None and s["expected_records"] != s["records"])
             for s in c["sources"]):
         raise BuildError("the companion's sources differ from the approved source table")
-    if c["builder"] != {"path": BUILDER, "sha256": cr.sha256(Path(__file__).read_bytes())}:
-        raise BuildError("the builder hash differs from the current builder")
-    if not _builder_committed():
+    built_by = c["builder"]
+    if built_by["path"] != BUILDER or (built_by["sha256"] != cr.sha256(Path(__file__).read_bytes())
+                                       and not _historical_builder(built_by["sha256"])):
+        raise BuildError("the builder hash differs from the current builder and every verified approved builder")
+    if not _builder_committed():  # always checked: a historical match never bypasses it
         raise BuildError(f"{BUILDER} is untracked or has uncommitted changes, or git is unavailable")
     if not all(type(v) is str and v for v in c["runtime"].values()):
         raise BuildError("the recorded runtime versions are empty")
@@ -518,12 +578,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--version", type=int, required=True)
     parser.add_argument("--date", help="YYYY-MM-DD")
     parser.add_argument("--decision", help="short decision name without spaces")
-    parser.add_argument("--output", type=Path, help="new data/consumed/consumed_registry_v<N>.json")
+    parser.add_argument("--output", type=Path, help="new data/consumed/consumed_registry_v<N>.json, or with "
+                                                    "--companion-output any new registry path in the repository")
+    parser.add_argument("--companion-output", type=Path,
+                        help="reproducibility rebuild (step 5) only: a new companion path in the repository")
     parser.add_argument("--verify", action="store_true", help="read-only check before pinning; only with --version")
     args = parser.parse_args(argv)
     build_args = {"--source": args.source, "--date": args.date, "--decision": args.decision, "--output": args.output}
     if args.verify:
-        if any(v is not None for v in build_args.values()):
+        if args.companion_output is not None or any(v is not None for v in build_args.values()):
             parser.error("--verify takes only --version")
         try:
             digest = verify(args.version)
@@ -537,8 +600,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"the following arguments are required: {', '.join(missing)}")
     try:
         raw, evidence = build([_source(s) for s in args.source], args.version, args.date, args.decision)
-        digest, record = write(raw, companion(raw, evidence, args.version, args.date, args.decision), args.output,
-                               args.version)
+        digest, record = write(raw, companion(raw, evidence, args.version, args.date, args.decision, args.output,
+                                              args.companion_output), args.output, args.version, args.companion_output)
     except BuildError as exc:
         print(f"REFUSED: {exc}", file=sys.stderr)
         return 1
@@ -548,7 +611,10 @@ def main(argv: list[str] | None = None) -> int:
     print("text_sha256 from source text: {from_source_text}; from redaction logs: {from_redaction_logs}; "
           "in both: {in_both}; registry: {registry_text_sha256}".format(**evidence["hash_counts"]))
     print(f"registry file sha256: {digest}")
-    print(f"companion build record: {record} (commit it; the registry stays local)")
+    if args.companion_output is None:
+        print(f"companion build record: {record} (commit it; the registry stays local)")
+    else:
+        print(f"reproducibility companion: {record}; compare the registry sha256 with the original's")
     print("PINS were not changed. Rebuild, confirm the hash, then add the pin by reviewed commit.")
     return 0
 

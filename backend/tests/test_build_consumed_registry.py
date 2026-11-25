@@ -306,6 +306,74 @@ class BuilderTests(unittest.TestCase):
                 self.refuses(self.build)
         self.assertFalse(self.out.exists() or self.record.exists())
 
+    def rebuild_paths(self):
+        (self.dir / "data" / "consumed" / "rebuild").mkdir()
+        folder = self.dir / "data" / "consumed" / "rebuild"
+        return folder / "consumed_registry_v1.json", folder / "consumed_registry_v1.build.json"
+
+    def rebuild_main(self, registry, record):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = b.main(["--version", "1", "--date", "2000-01-01", "--decision", "synthetic-test",
+                           "--source", *self.arg(), "--output", str(registry), "--companion-output", str(record)])
+        return code, stdout.getvalue() + stderr.getvalue()
+
+    def test_default_outputs_unchanged(self):
+        self.assertEqual(b.outputs(1), (self.dir / "data/consumed/consumed_registry_v1.json",
+                                        self.dir / "docs/provenance/consumed_registry_v1.build.json"))
+        self.assertEqual(b.destinations(1, self.out), (self.out, self.record))
+        self.refuses(b.destinations, 1, self.dir / "data/consumed/rebuild.json")  # still needs --companion-output
+
+    def test_reproducibility_build_is_byte_identical(self):
+        self.assertEqual(self.main()[0], 0)
+        original, original_record = self.out.read_bytes(), self.record.read_bytes()
+        registry, record = self.rebuild_paths()
+        code, printed = self.rebuild_main(registry, record)
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(registry.read_bytes(), original)
+        self.assertEqual(cr.sha256(registry.read_bytes()), cr.sha256(original))
+        self.assertIn(f"registry file sha256: {cr.sha256(original)}", printed)
+        self.assertEqual(cr._parse(registry.read_bytes(), 1)["version"], 1)
+        self.assertNotIn(b"rebuild", registry.read_bytes())
+        self.assertEqual((self.out.read_bytes(), self.record.read_bytes()), (original, original_record))
+        c, first = json.loads(record.read_bytes()), json.loads(original_record)
+        self.assertEqual(set(c), set(first))  # same companion schema; only its own paths differ
+        self.assertEqual(c["registry"], {**first["registry"], "path": "data/consumed/rebuild/consumed_registry_v1.json"})
+        self.assertEqual(c["command"], first["command"][:-1] + [
+            "data/consumed/rebuild/consumed_registry_v1.json",
+            "--companion-output", "data/consumed/rebuild/consumed_registry_v1.build.json"])
+
+    def test_reproducibility_refuses_existing_outputs(self):
+        registry, record = self.rebuild_paths()
+        for existing, other in ((registry, record), (record, registry)):
+            with self.subTest(existing.name):
+                existing.write_bytes(b"existing")
+                code, printed = self.rebuild_main(registry, record)
+                self.assertEqual(code, 1)
+                self.assertIn("already exists", printed)
+                self.assertEqual(existing.read_bytes(), b"existing")
+                self.assertFalse(other.exists())
+                existing.unlink()
+
+    def test_reproducibility_refuses_bad_destinations(self):
+        registry, record = self.rebuild_paths()
+        outside = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="centi_build_outside_")))
+        for case, (reg, rec) in {
+                "same file": (registry, registry),
+                "same file, other case": (registry, registry.with_name("CONSUMED_REGISTRY_V1.JSON")),
+                "same file via ..": (registry, registry.parent / ".." / "rebuild" / registry.name),
+                "registry outside": (outside / "r.json", record),
+                "companion outside": (registry, outside / "c.json"),
+                "registry via ..": (self.dir / ".." / outside.name / "r.json", record),
+                "missing folder": (registry.parent / "missing" / "r.json", record)}.items():
+            with self.subTest(case):
+                code, _ = self.rebuild_main(reg, rec)
+                self.assertEqual(code, 1)
+                self.assertEqual(sorted(p.name for p in registry.parent.iterdir()), [])
+                self.assertEqual(list(outside.iterdir()), [])
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            b.main(["--verify", "--version", "1", "--companion-output", str(record)])
+
     def test_refuses_bad_inputs(self):
         eval_set = self.put("eval_set.csv", self.src.read_bytes())
         split = self.put("synthetic_split_test.csv", self.src.read_bytes())
@@ -635,6 +703,112 @@ class BuilderTests(unittest.TestCase):
                          ("timeout", {"side_effect": subprocess.TimeoutExpired("git", 60)})):
             with self.subTest(case), mock.patch.object(b.subprocess, "run", **kw):
                 self.not_ready("untracked or has uncommitted changes, or git is unavailable")
+
+    # Approved historical builders: synthetic commits and blobs, fake git only.
+    COMMIT, BLOB = "0123456789abcdef" * 2 + "01234567", b"synthetic historical builder\n"
+
+    def history(self, commit=COMMIT, blob=BLOB, fail=None, resolved=None, dirty=False, stack=None):
+        """Fake git; fail maps a subcommand to 'error', 'timeout' or 'missing'. Returns the list of calls."""
+        calls = []
+
+        def run(args, **kw):
+            calls.append(args)
+            sub = args[args.index("-C") + 2]
+            how = (fail or {}).get(sub)
+            if how == "timeout":
+                raise subprocess.TimeoutExpired("git", 60)
+            if how == "missing":
+                raise FileNotFoundError()
+            out = {"rev-parse": ((resolved or commit) + "\n").encode(), "cat-file": blob}.get(sub, b"")
+            return subprocess.CompletedProcess(args, 1 if how == "error" or (dirty and sub == "diff") else 0, out, b"")
+        (stack.enter_context if stack else self.enterContext)(mock.patch.object(b.subprocess, "run", side_effect=run))
+        return calls
+
+    def historical(self, accepted=((COMMIT, None),), recorded=None, stack=None):
+        """Allow `accepted` (None hash = the synthetic blob's) and record `recorded` as the companion's builder."""
+        accepted = tuple((c, h or cr.sha256(self.BLOB)) for c, h in accepted)
+        (stack.enter_context if stack else self.enterContext)(mock.patch.object(b, "ACCEPTED_BUILDERS", accepted))
+        self.tamper(lambda c: c["builder"].update(sha256=recorded or cr.sha256(self.BLOB)))
+
+    def test_verify_shipped_allowlist(self):
+        self.assertEqual(b.ACCEPTED_BUILDERS, (("4473f84bcde7c73b7766cf17136ed5b30db47f69",
+                                                "42ba2399cdc197c6220dcf7fba9fa52eb803c4653b464c52985d0599a2579a2d"),))
+
+    def test_verify_current_builder_never_queries_history(self):
+        self.built()
+        calls = self.history()
+        self.assertEqual(self.verify_main()[0], 0)
+        self.assertFalse(any("--no-replace-objects" in c for c in calls))
+
+    def test_verify_historical_builder(self):
+        self.built()
+        self.historical()
+        calls = self.history()
+        self.assertEqual(self.verify_main()[0], 0)
+        repo = str(Path(b.__file__).resolve().parents[1])
+        git = ["git", "--no-replace-objects", "-C", repo]
+        self.assertEqual(calls, [
+            [*git, "rev-parse", "--verify", "--end-of-options", self.COMMIT + "^{commit}"],
+            [*git, "merge-base", "--is-ancestor", "--end-of-options", self.COMMIT, "HEAD"],
+            [*git, "cat-file", "blob", "--end-of-options", self.COMMIT + ":scripts/build_consumed_registry.py"],
+            ["git", "-C", repo, "ls-files", "--error-unmatch", "--", b.BUILDER],
+            ["git", "-C", repo, "diff", "--quiet", "HEAD", "--", b.BUILDER]])
+
+    def test_verify_original_v1_builder(self):
+        self.built()
+        commit, v1 = b.ACCEPTED_BUILDERS[0]
+        self.tamper(lambda c: c["builder"].update(sha256=v1))
+        self.history(commit=commit)
+        real = cr.sha256  # the real v1 blob is never read: only the fake blob is given the approved hash
+        with mock.patch.object(cr, "sha256", side_effect=lambda d: v1 if d is self.BLOB else real(d)):
+            self.assertEqual(self.verify_main()[0], 0)
+        self.history(commit=commit)
+        self.not_ready("builder hash differs")  # the fake blob's real hash is not the approved one
+
+    def test_verify_historical_builder_fails_closed(self):
+        self.built()
+        good = self.record.read_bytes()
+        other = cr.sha256(b"unlisted builder")
+        cases = {  # case: (allowlist and companion, fake git, whether git history is queried at all)
+            "not an ancestor": ({}, {"fail": {"merge-base": "error"}}, True),
+            "missing commit": ({}, {"fail": {"rev-parse": "error"}}, True),
+            "rev-parse resolves elsewhere": ({}, {"resolved": "f" * 40}, True),
+            "cat-file fails": ({}, {"fail": {"cat-file": "error"}}, True),
+            "timeout": ({}, {"fail": {"rev-parse": "timeout"}}, True),
+            "git missing": ({}, {"fail": {"cat-file": "missing"}}, True),
+            "blob hash mismatch": ({}, {"blob": b"a different builder\n"}, True),
+            "hash not allowlisted": ({"recorded": other}, {}, False),
+            "short commit": ({"accepted": ((self.COMMIT[:7], None),)}, {"commit": self.COMMIT[:7]}, False),
+            "upper-case commit": ({"accepted": ((self.COMMIT.upper(), None),)}, {}, False),
+            "non-string commit": ({"accepted": ((None, None),)}, {}, False),
+            "malformed hash": ({"accepted": ((self.COMMIT, "abc"),), "recorded": "abc"}, {}, False),
+            "one malformed entry": ({"accepted": ((self.COMMIT, None), ("0" * 39, None))}, {}, False),
+        }
+        for case, (setup, git, queried) in cases.items():
+            with self.subTest(case), contextlib.ExitStack() as stack:
+                self.historical(**setup, stack=stack)
+                calls = self.history(**git, stack=stack)
+                self.not_ready("builder hash differs")
+                self.assertEqual(any("--no-replace-objects" in c for c in calls), queried)
+                self.record.write_bytes(good)
+
+    def test_verify_historical_builder_bypasses_nothing(self):
+        self.built()
+        self.historical()
+        self.history(dirty=True)
+        self.not_ready("untracked or has uncommitted changes")  # the current builder must still be committed
+        self.history()
+        matched = self.record.read_bytes()
+        for case, (change, fragment) in {
+                "builder path": (lambda c: c["builder"].update(path="scripts/other.py"), "builder hash differs"),
+                "registry hash": (lambda c: c["registry"].update(sha256="0" * 64), "sha256 differs"),
+                "runtime": (lambda c: c["runtime"].update(pandas=""), "runtime"),
+                "command": (lambda c: c["command"].__setitem__(1, "2"), "command differs")}.items():
+            with self.subTest(case):
+                self.tamper(change)
+                self.not_ready(fragment)
+                self.record.write_bytes(matched)
+        self.assertEqual(self.verify_main()[0], 0)
 
 
 if __name__ == "__main__":
