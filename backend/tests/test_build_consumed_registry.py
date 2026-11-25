@@ -25,6 +25,7 @@ def setUpModule():
 LOG_HEADER = "comment_id,original_text_sha256,new_text_sha256"
 PRE = cr.sha256(b"Synthetic pre-redaction text.")
 COMMITTED_LOGS = b.REDACTION_LOGS  # captured at import, before any test patches it
+COMMITTED_SOURCES = b.SOURCES  # likewise
 
 
 def csv_bytes(rows, header="comment_id,text,sentiment"):
@@ -45,6 +46,8 @@ class BuilderTests(unittest.TestCase):
         self.log = self.put("synthetic_log.csv", csv_bytes([("syn-3", PRE, "")], LOG_HEADER))
         # Never the real approved list: every test uses synthetic logs.
         self.approve(("S1", self.log))
+        # Never the real source table either.
+        self.sources = self.use(("synthetic_a", self.src, 3))
 
     def put(self, name, data):
         (self.dir / name).parent.mkdir(parents=True, exist_ok=True)
@@ -57,12 +60,24 @@ class BuilderTests(unittest.TestCase):
                          for e in entries)
         self.enterContext(mock.patch.object(b, "REDACTION_LOGS", selected))
 
+    def use(self, *entries):
+        """Replace SOURCES with (ID, path, expected[, kind[, sha256]]) entries; kind defaults to session, sha256 to
+        the file's own. Returns the matching build() sources."""
+        table = tuple((e[0], Path(e[1]).relative_to(self.dir).as_posix(), e[2], e[3] if len(e) > 3 else "session",
+                       e[4] if len(e) > 4 else cr.sha256(Path(e[1]).read_bytes())) for e in entries)
+        self.enterContext(mock.patch.object(b, "SOURCES", table))
+        return [(i, self.dir / p, n, k, h) for i, p, n, k, h in table]
+
+    def arg(self):
+        """The default --source arguments, matching setUp's table."""
+        return ["synthetic_a", str(self.src), "3", "session:" + cr.sha256(self.src.read_bytes())]
+
     def build(self, sources=None, **kw):
         return self.build_with_evidence(sources, **kw)[0]
 
     def build_with_evidence(self, sources=None, **kw):
         args = {"version": 1, "created": "2000-01-01", "decision": "synthetic-test", **kw}
-        return b.build(sources or [("synthetic_a", self.src, 3, None)], **args)
+        return b.build(self.sources if sources is None else sources, **args)
 
     def refuses(self, fn, *args, **kw):
         with self.assertRaises(b.BuildError):
@@ -91,7 +106,7 @@ class BuilderTests(unittest.TestCase):
         pre2 = cr.sha256(b"Another synthetic pre-redaction text.")
         log2 = self.put("synthetic_log2.csv", csv_bytes([("syn-1", pre2, "")], LOG_HEADER))
         self.approve(("S1", self.log), ("S2", log2))
-        r = cr._parse(self.build([("synthetic_a", self.src, 3, None), ("synthetic_b", other, 1, None)]), 1)
+        r = cr._parse(self.build(self.use(("synthetic_a", self.src, 3), ("synthetic_b", other, 1))), 1)
         self.assertEqual(r["counts"]["records"], 4)
         self.assertEqual(r["counts"]["ids"], 3)
         self.assertTrue({PRE, pre2} <= set(r["text_sha256"]))
@@ -153,17 +168,18 @@ class BuilderTests(unittest.TestCase):
                 self.refuses(self.build)
 
     def test_redaction_logs_are_not_arguments(self):
-        self.assertRaises(TypeError, b.build, [("synthetic_a", self.src, 3, None)], 1, "2000-01-01",
+        self.assertRaises(TypeError, b.build, self.sources, 1, "2000-01-01",
                           "synthetic-test", redaction_logs=[self.log])
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            b.main(["--source", "synthetic_a", str(self.src), "3", "--redaction-log", str(self.log), "--version",
+            b.main(["--source", *self.arg(), "--redaction-log", str(self.log), "--version",
                     "1", "--date", "2000-01-01", "--decision", "synthetic-test",
                     "--output", str(self.out)])
         self.assertFalse(self.out.exists() or self.record.exists())
 
     def test_deterministic(self):
+        first = self.build()
         copy = self.put("synthetic_copy.csv", self.src.read_bytes())
-        self.assertEqual(self.build(), self.build([("synthetic_a", copy, 3, None)]))
+        self.assertEqual(first, self.build(self.use(("synthetic_a", copy, 3))))
 
     def test_output_has_no_text_or_label(self):
         raw = self.build()
@@ -173,20 +189,20 @@ class BuilderTests(unittest.TestCase):
         self.assertNotIn(b"sentiment", raw)
 
     def test_label_column_never_read(self):
-        garbage = csv_bytes([(i, t, "\x00not-a-label" * 3) for i, t, _ in ROWS])
-        src = self.put("synthetic_garbage.csv", garbage)
-        self.assertEqual(cr._parse(self.build([("synthetic_a", src, 3, None)]), 1)["counts"]["records"], 3)
         real = pd.read_csv
         with mock.patch.object(b.pd, "read_csv", side_effect=real) as read:
             self.build()
         for call in read.call_args_list:
             self.assertTrue(call.kwargs.get("nrows") == 0
                             or call.kwargs.get("usecols") in (["comment_id", "text"], [b.LOG_COLUMN]))
+        garbage = csv_bytes([(i, t, "\x00not-a-label" * 3) for i, t, _ in ROWS])
+        src = self.put("synthetic_garbage.csv", garbage)
+        self.assertEqual(cr._parse(self.build(self.use(("synthetic_a", src, 3))), 1)["counts"]["records"], 3)
 
     def main(self, *sources, output=None):
         args = ["--version", "1", "--date", "2000-01-01", "--decision", "synthetic-test", "--output",
                 str(output or self.out)]
-        for s in sources or (["synthetic_a", str(self.src), "3"],):
+        for s in sources or (self.arg(),):
             args += ["--source", *s]
         stdout, stderr = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
@@ -195,8 +211,9 @@ class BuilderTests(unittest.TestCase):
 
     def test_companion_content(self):
         other = self.put("sub/synthetic_b.csv", csv_bytes([("syn-1", "Synthetic good product.", "x")]))
-        sha_b = cr.sha256(other.read_bytes())
-        code, _ = self.main(["synthetic_b", str(other), "1", sha_b.upper()], ["synthetic_a", str(self.src), "3"])
+        sha_a, sha_b = cr.sha256(self.src.read_bytes()), cr.sha256(other.read_bytes())
+        self.use(("synthetic_a", self.src, 3), ("synthetic_b", other, 1, "recorded"))
+        code, _ = self.main(["synthetic_b", str(other), "1", "recorded:" + sha_b.upper()], self.arg())
         self.assertEqual(code, 0)
         raw = self.record.read_bytes()
         c = json.loads(raw)
@@ -211,18 +228,18 @@ class BuilderTests(unittest.TestCase):
         self.assertEqual(c["hash_counts"], {"from_source_text": 3, "from_redaction_logs": 1, "in_both": 0,
                                             "registry_text_sha256": 4})
         self.assertEqual(c["sources"], [
-            {"name": "synthetic_a", "path": "synthetic_a.csv", "sha256": cr.sha256(self.src.read_bytes()),
-             "records": 3, "expected_sha256": None},
+            {"name": "synthetic_a", "path": "synthetic_a.csv", "sha256": sha_a, "records": 3, "expected_records": 3,
+             "expected_sha256": sha_a, "hash_check": "session"},
             {"name": "synthetic_b", "path": "sub/synthetic_b.csv", "sha256": sha_b, "records": 1,
-             "expected_sha256": sha_b}])
+             "expected_records": 1, "expected_sha256": sha_b, "hash_check": "recorded"}])
         self.assertEqual(c["redaction_logs"], [{"id": "S1", "path": "synthetic_log.csv",
                                                 "sha256": cr.sha256(self.log.read_bytes())}])
         self.assertEqual(c["builder"], {"path": "scripts/build_consumed_registry.py",
                                         "sha256": cr.sha256(Path(b.__file__).read_bytes())})
         self.assertEqual(set(c["runtime"]), {"python", "pandas"})
         self.assertEqual(c["command"], ["--version", "1", "--date", "2000-01-01", "--decision", "synthetic-test",
-                                        "--source", "synthetic_b", "sub/synthetic_b.csv", "1", sha_b,
-                                        "--source", "synthetic_a", "synthetic_a.csv", "3",
+                                        "--source", "synthetic_b", "sub/synthetic_b.csv", "1", "recorded:" + sha_b,
+                                        "--source", "synthetic_a", "synthetic_a.csv", "3", "session:" + sha_a,
                                         "--output", "data/consumed/consumed_registry_v1.json"])
         # Repository-relative only, and no text, label, ID or record hash.
         for absolute in (str(self.dir), self.dir.as_posix(), str(b.Path.home()), "\\\\"):
@@ -276,8 +293,10 @@ class BuilderTests(unittest.TestCase):
         outside = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="centi_build_outside_")))
         src = outside / "synthetic_a.csv"
         src.write_bytes(self.src.read_bytes())
-        self.refuses(self.build, [("synthetic_a", src, 3, None)])
-        self.refuses(self.build, [("synthetic_a", self.dir / ".." / outside.name / "synthetic_a.csv", 3, None)])
+        sha = cr.sha256(src.read_bytes())
+        self.refuses(self.build, [("synthetic_a", src, 3, "session", sha)])
+        self.refuses(self.build, [("synthetic_a", self.dir / ".." / outside.name / "synthetic_a.csv", 3, "session",
+                                   sha)])
         self.refuses(b.write, self.build(), b"{}\n", outside / "consumed_registry_v1.json", 1)
         log = outside / "synthetic_log.csv"
         log.write_bytes(self.log.read_bytes())
@@ -298,10 +317,11 @@ class BuilderTests(unittest.TestCase):
         for path, count in ((eval_set, 3), (split, 3), (split_col, 3), (no_text, 3), (empty_id, 1),
                             (empty_text, 1), (self.src, 4), (self.dir / "missing.csv", 3)):
             with self.subTest(path=path.name):
-                self.refuses(self.build, [("synthetic_a", path, count, None)])
+                sha = cr.sha256(path.read_bytes()) if path.is_file() else "0" * 64
+                self.refuses(self.build, self.use(("synthetic_a", path, count, "session", sha)))
         with self.subTest("sha mismatch"):
-            self.refuses(self.build, [("synthetic_a", self.src, 3, "0" * 64)])
-            self.build([("synthetic_a", self.src, 3, cr.sha256(self.src.read_bytes()))])
+            self.refuses(self.build, self.use(("synthetic_a", self.src, 3, "session", "0" * 64)))
+            self.build(self.use(("synthetic_a", self.src, 3)))
         for kw in ({"version": 0}, {"created": "2000-1-1"}, {"decision": "has space"}):
             with self.subTest(kw=kw):
                 self.refuses(self.build, **kw)
@@ -323,6 +343,128 @@ class BuilderTests(unittest.TestCase):
     def test_does_not_need_active_registry(self):
         with mock.patch.object(cr, "PINS", ()):
             cr._parse(self.build(), 1)
+
+    # The fixed source table (owner decisions A-D, 6a-6c, 2026-11-25).
+    def test_committed_source_table(self):
+        # Checked without touching any file: shape and partitions only, against the owner's decisions.
+        t = COMMITTED_SOURCES
+        ids = [s[0] for s in t]
+        expected_ids = ({f"B{n}" for n in (1, 2, 3, 4, 5, 7, 8, 9, 10, 12)} | {f"C{n}" for n in range(1, 6)}
+                        | {f"I{n:02d}" for n in range(1, 31)} | {"N3"})
+        self.assertEqual((len(t), len(set(ids)), set(ids)), (46, 46, expected_ids))
+        self.assertNotIn("B6", ids)
+        self.assertFalse(any(s[1].endswith("eval_set.csv") for s in t))
+        self.assertEqual({s[0] for s in t if s[2] is None}, {"B3", "B4", "B5", "B7", "B9", "B12", "C4", "C5"})
+        self.assertTrue(all(s[2] is None or (type(s[2]) is int and s[2] >= 1) for s in t))
+        recorded = {s[0] for s in t if s[3] == "recorded"}
+        self.assertEqual(recorded, {"B1", "B2", "B3", "B4", "B5", "B7", "B8", "B9", "B10", "C1", "C2", "C3", "C4",
+                                    "C5", "B12", "I23", "N3", "I28", "I29", "I30"})
+        self.assertEqual({s[0] for s in t if s[3] == "session"}, expected_ids - recorded)
+        self.assertEqual((len(recorded), len(expected_ids - recorded)), (20, 26))
+        self.assertEqual(t[0], ("B1", "data/datasets/centi_v1_en_canonical_01.csv", 1094, "recorded",
+                                "3d6dbf96f770bb148ceac590dd15b0858b41836eb072e003e333b6b6eeb34205"))
+        with mock.patch.object(b, "SOURCES", t):
+            self.assertEqual(len(b._approved_sources()), 46)  # valid, unique IDs, paths and hashes
+
+    def test_refuses_bad_source_table(self):
+        sha = cr.sha256(self.src.read_bytes())
+        good = ("synthetic_a", "synthetic_a.csv", 3, "session", sha)
+        other = ("synthetic_b", "synthetic_b.csv", 1, "recorded", "b" * 64)
+        cases = {"empty": (), "not a tuple": [good], "short entry": (good[:4],),
+                 "bad id": (("has space",) + good[1:],), "zero count": (good[:2] + (0,) + good[3:],),
+                 "count as text": (good[:2] + ("3",) + good[3:],), "bool count": (good[:2] + (True,) + good[3:],),
+                 "bad kind": (good[:3] + ("baseline",) + good[4:],), "short hash": (good[:4] + ("0" * 63,),),
+                 "uppercase hash": (good[:4] + (sha.upper(),),),
+                 "absolute path": ((good[0], str(self.src)) + good[2:],),
+                 "backslash path": ((good[0], "sub\\..\\synthetic_a.csv") + good[2:],),
+                 "eval_set": ((good[0], "eval_set.csv") + good[2:],),
+                 "duplicate id": (good, ("synthetic_a",) + other[1:]),
+                 "duplicate path": (good, (other[0], "SYNTHETIC_A.csv") + other[2:]),
+                 "duplicate hash": (good, other[:4] + (sha,))}
+        for case, table in cases.items():
+            with self.subTest(case), mock.patch.object(b, "SOURCES", table):
+                with self.assertRaises(b.BuildError) as caught:
+                    self.build()
+                self.assertIn("approved source table", str(caught.exception))
+
+    def test_source_inventory_enforced(self):
+        other = self.put("synthetic_b.csv", csv_bytes([("syn-1", "Synthetic good product.", "x")]))
+        a, o = self.use(("synthetic_a", self.src, 3), ("synthetic_b", other, 1, "recorded"))
+        cases = {"missing": ([a], "missing from the approved table: synthetic_b"),
+                 "none": ([], "at least one source"),
+                 "duplicate": ([a, a, o], "must be unique"),
+                 "unexpected": ([a, o, ("synthetic_c", self.src, 3, "session", a[4])],
+                                "not in the approved table: synthetic_c"),
+                 "paths swapped": ([(a[0], o[1], *a[2:]), (o[0], a[1], *o[2:])], "path differs"),
+                 "wrong count": ([(*a[:2], 4, *a[3:]), o], "expected count differs"),
+                 "unknown for a known count": ([(*a[:2], None, *a[3:]), o], "expected count differs"),
+                 "wrong hash label": ([(*a[:3], "recorded", a[4]), o], "hash label or value differs"),
+                 "wrong hash value": ([(*a[:4], "0" * 64), o], "hash label or value differs"),
+                 "other source's hash": ([(*a[:4], o[4]), o], "hash label or value differs")}
+        real = pd.read_csv
+        for case, (sources, fragment) in cases.items():
+            with self.subTest(case), mock.patch.object(b.pd, "read_csv", side_effect=real) as read:
+                with self.assertRaises(b.BuildError) as caught:
+                    self.build(sources)
+                self.assertIn(fragment, str(caught.exception))
+                self.assertEqual(read.call_count, 0)  # refused before any file was parsed
+        self.assertEqual(cr._parse(self.build([o, a]), 1)["counts"]["records"], 4)  # the complete table, any order
+
+    def test_unknown_expected_count(self):
+        self.use(("synthetic_a", self.src, None))
+        sha = cr.sha256(self.src.read_bytes())
+        code, _ = self.main(["synthetic_a", str(self.src), "unknown", "session:" + sha])
+        self.assertEqual(code, 0)
+        c = json.loads(self.record.read_bytes())
+        self.assertEqual(c["sources"], [{"name": "synthetic_a", "path": "synthetic_a.csv", "sha256": sha,
+                                         "records": 3, "expected_records": None, "expected_sha256": sha,
+                                         "hash_check": "session"}])
+        self.assertEqual(c["command"][6:11], ["--source", "synthetic_a", "synthetic_a.csv", "unknown",
+                                              "session:" + sha])
+        self.assertEqual(cr._parse(self.out.read_bytes(), 1)["sources"][0]["records"], 3)  # observed, in the registry
+        self.refuses(self.build, [("synthetic_a", self.src, 3, "session", sha)])  # a count is never assumed
+        empty = self.put("synthetic_empty_source.csv", csv_bytes([]))
+        for count in (None, 1):
+            with self.subTest(count=count):
+                with self.assertRaises(b.BuildError) as caught:
+                    self.build(self.use(("synthetic_a", empty, count)))
+                self.assertIn("has no records", str(caught.exception))
+
+    def test_hash_mismatch_names_the_kind(self):
+        real = pd.read_csv
+        for kind, wording in (("recorded", "recorded hash"), ("session", "session-only hash")):
+            with self.subTest(kind):
+                sources = self.use(("synthetic_a", self.src, 3, kind, "0" * 64))
+                with mock.patch.object(b.pd, "read_csv", side_effect=real) as read:
+                    with self.assertRaises(b.BuildError) as caught:
+                        self.build(sources)
+                self.assertIn(f"synthetic_a: sha256 differs from the {wording}", str(caught.exception))
+                self.assertEqual(read.call_count, 0)  # checked before parsing
+                code, printed = self.main(["synthetic_a", str(self.src), "3", f"{kind}:{'0' * 64}"])
+                self.assertEqual(code, 1)
+                self.assertIn(f"differs from the {wording}", printed)
+                self.assertFalse(self.out.exists() or self.record.exists())
+                self.assertEqual(b.SOURCES[0][4], "0" * 64)  # never refreshed or replaced
+
+    def test_source_arguments(self):
+        sha = "ab" * 32
+        self.assertEqual(b._source(["X1", "p.csv", "unknown", "session:" + sha]),
+                         ("X1", Path("p.csv"), None, "session", sha))
+        self.assertEqual(b._source(["X1", "p.csv", "12", "recorded:" + sha.upper()])[2:], (12, "recorded", sha))
+        bad = {"no hash": ["X1", "p.csv", "3"], "extra value": ["X1", "p.csv", "3", "session:" + sha, "x"],
+               "unlabelled hash": ["X1", "p.csv", "3", sha], "unknown label": ["X1", "p.csv", "3", "sha256:" + sha],
+               "label case": ["X1", "p.csv", "3", "Session:" + sha], "label only": ["X1", "p.csv", "3", "session:"],
+               "short hash": ["X1", "p.csv", "3", "session:" + sha[:-1]],
+               "not hex": ["X1", "p.csv", "3", "session:" + "g" * 64]}
+        for records in ("0", "-1", "3.0", "", " 3", "+3", "Unknown", "٣", "none"):
+            bad[f"records {records!r}"] = ["X1", "p.csv", records, "session:" + sha]
+        for case, values in bad.items():
+            with self.subTest(case):
+                self.refuses(b._source, values)
+        code, printed = self.main(["synthetic_a", str(self.src), "3", cr.sha256(self.src.read_bytes())])
+        self.assertEqual(code, 1)
+        self.assertIn("REFUSED: --source hash must be 'recorded:' or 'session:'", printed)
+        self.assertFalse(self.out.exists() or self.record.exists())
 
     # --verify: read-only check before pinning. git is always mocked; the real repository is never queried.
     def built(self, *sources):
@@ -360,7 +502,8 @@ class BuilderTests(unittest.TestCase):
 
     def test_verify_ready(self):
         other = self.put("sub/synthetic_b.csv", csv_bytes([("syn-1", "Synthetic good product.", "x")]))
-        self.built(["synthetic_b", str(other), "1", cr.sha256(other.read_bytes())], ["synthetic_a", str(self.src), "3"])
+        self.use(("synthetic_a", self.src, 3), ("synthetic_b", other, 1, "recorded"))
+        self.built(["synthetic_b", str(other), "1", "recorded:" + cr.sha256(other.read_bytes())], self.arg())
         self.log.unlink()  # redaction logs are never re-read
         code, out, err = self.verify_main()
         self.assertEqual((code, err), (0, ""))
@@ -406,6 +549,8 @@ class BuilderTests(unittest.TestCase):
             "missing field": (lambda c: c.pop("runtime"), "fields differ"),
             "extra nested field": (lambda c: c["registry"].update(extra=1), "fields differ"),
             "missing source field": (lambda c: c["sources"][0].pop("expected_sha256"), "fields differ"),
+            "missing hash_check": (lambda c: c["sources"][0].pop("hash_check"), "fields differ"),
+            "missing expected_records": (lambda c: c["sources"][0].pop("expected_records"), "fields differ"),
             "wrong format": (lambda c: c.update(format="centi-consumed-registry-build/2"), "format or version"),
             "wrong version": (lambda c: c.update(version=2), "format or version"),
             "registry path": (lambda c: c["registry"].update(path="data/consumed/other.json"), "registry path"),
@@ -436,6 +581,34 @@ class BuilderTests(unittest.TestCase):
             self.record.write_bytes(good + b"\n")
             self.not_ready("not canonical")
         self.record.write_bytes(good)
+        self.assertEqual(self.verify_main()[0], 0)
+
+    def test_verify_source_table(self):
+        self.built()
+        good = self.record.read_bytes()
+
+        def field(**kw):  # a consistent change: the recorded command is rebuilt so only the table check can catch it
+            def change(c):
+                c["sources"][0].update(**kw)
+                c["command"] = b._command(1, "2000-01-01", "synthetic-test", c["sources"])
+            return change
+        for case, change in {"count made unknown": field(expected_records=None),
+                             "count changed": field(expected_records=4),
+                             "session relabelled recorded": field(hash_check="recorded"),
+                             "expected hash changed": field(expected_sha256="0" * 64)}.items():
+            with self.subTest(case):
+                self.tamper(change)
+                self.not_ready("sources differ from the approved source table")
+                self.record.write_bytes(good)
+        other = self.put("synthetic_b.csv", csv_bytes([("syn-1", "Synthetic good product.", "x")]))
+        for case, entries in {"table count changed after the build": [("synthetic_a", self.src, None)],
+                              "table hash kind changed": [("synthetic_a", self.src, 3, "recorded")],
+                              "source added to the table": [("synthetic_a", self.src, 3), ("synthetic_b", other, 1)]
+                              }.items():
+            with self.subTest(case):
+                self.use(*entries)
+                self.not_ready("sources differ from the approved source table")
+        self.use(("synthetic_a", self.src, 3))
         self.assertEqual(self.verify_main()[0], 0)
 
     def test_verify_log_selection(self):
