@@ -1,11 +1,11 @@
 # Consumed-record registry
 
-**Status: registry v1 is pinned and the runtime guard is activated (owner-authorized 2026-11-25; see "Pinning and activation").** The owner built registry v1 (Step 3), and the owner-run Step 5a verification printed `READY FOR PINNING` with SHA-256 `501943e79a03bef79943f539378f9f4de3d5b4404ed09a3e69f4237770e19ef5`. `PINS` holds `(1, "501943e79a03bef79943f539378f9f4de3d5b4404ed09a3e69f4237770e19ef5")`, so guarded operations check every input against that registry. The Step 5 reproducibility rebuild has not been performed, and Step 7 (second review, and the commit of the pin with its companion record) is pending. R10, R-O, R-U and R-B remain unresolved.
+**Status: registry v1 is pinned and the runtime guard is activated (owner-authorized 2026-11-25; see "Pinning and activation").** The owner built registry v1 (Step 3), and the owner-run Step 5a verification printed `READY FOR PINNING` with SHA-256 `501943e79a03bef79943f539378f9f4de3d5b4404ed09a3e69f4237770e19ef5`. `PINS` holds `(1, "501943e79a03bef79943f539378f9f4de3d5b4404ed09a3e69f4237770e19ef5")`, so guarded operations check every input against that registry. The owner-run Step 5 reproducibility rebuild matched that SHA-256, and the Step 8 selected synthetic test suite (34 modules, not the full repository suite) passed (recorded 2026-11-26; see "Step 5 rebuild and Step 8 selected synthetic tests"). Step 7 is complete: the pin and its companion record were committed in `ef908c2227315abc604151ca9fffea112250c75a` ("feat: pin and activate consumed registry v1"; see "Step 7 commit"). R10, R-O, R-U and R-B remain unresolved.
 
 | Phase | Content | Status |
 |---|---|---|
 | 1 | Guard code, synthetic tests, documentation | Implemented. Synthetic tests pass (2026-11-23) |
-| 2 | Builder code (`scripts/build_consumed_registry.py`), then the owner builds the registry locally, approves and commits its pin | Builder implemented and passes synthetic tests (2026-11-23; companion record and `--verify` added 2026-11-25). Step 1 attestation signed. Step 2 hash comparisons run (2026-11-25, all MATCH; owner accepted 2026-11-25; see "Step 2 results"). Step 3 build authorized (recorded 2026-11-25; see "Step 3 authorization") and run by the owner. Step 5a verification passed (owner-run). Pinned and activated on owner authorization (2026-11-25; see "Pinning and activation"). Step 5 rebuild not performed; Step 7 commit pending |
+| 2 | Builder code (`scripts/build_consumed_registry.py`), then the owner builds the registry locally, approves and commits its pin | Builder implemented and passes synthetic tests (2026-11-23; companion record and `--verify` added 2026-11-25). Step 1 attestation signed. Step 2 hash comparisons run (2026-11-25, all MATCH; owner accepted 2026-11-25; see "Step 2 results"). Step 3 build authorized (recorded 2026-11-25; see "Step 3 authorization") and run by the owner. Step 5a verification passed (owner-run). Pinned and activated on owner authorization (2026-11-25; see "Pinning and activation"). Step 5 rebuild matched (owner-run). Step 8 selected synthetic suite passed (34 modules; not the full suite). Step 7 completed: pin and companion record committed in `ef908c2` |
 | 3 | Decide whether and how training may resume | Not decided. Training stays blocked |
 
 **No independent fresh evaluation set exists.** Activating the registry would not create one.
@@ -137,7 +137,7 @@ The builder also writes `docs/provenance/consumed_registry_v<N>.build.json` (des
 
 It contains no text, label, ID or record-level hash. Every path, including those in `command`, is repository-relative with forward slashes.
 
-## Phase 2: building and activating (v1 built, verified, pinned and activated; Step 5 rebuild not performed; Step 7 pending)
+## Phase 2: building and activating (v1 built, verified, pinned and activated; Step 5 rebuild matched; Step 8 selected synthetic suite passed; Step 7 committed in `ef908c2`)
 
 The builder, `scripts/build_consumed_registry.py`, is implemented and passes its synthetic tests (2026-11-23). On 2026-11-25 it gained the fixed redaction-log list, separate hash counts, the companion build record and a read-only `--verify` mode. Its synthetic tests pass (2026-11-25). The owner ran it on the real sources for v1 (Step 3), and v1 is pinned (see "Pinning and activation").
 
@@ -151,7 +151,7 @@ The builder, `scripts/build_consumed_registry.py`, is implemented and passes its
    - It writes the companion build record `docs/provenance/consumed_registry_v<N>.build.json` first, then the registry.
    - If the registry write fails, the companion is left in place and a message says so. That companion is incomplete and must not be committed or pinned.
    - It prints the counts, the separate hash counts (from source text, from redaction logs, in both, in the registry), the registry file's SHA-256 and the companion's path. It prints no text, ID or record hash.
-5. The owner rebuilds and confirms that the hash is identical. This is a registry-hash reproducibility comparison; it is not the Step 5a verification. Not yet performed.
+5. The owner rebuilds and confirms that the hash is identical. This is a registry-hash reproducibility comparison; it is not the Step 5a verification. Performed for v1 by the owner; the hash matched (see "Step 5 rebuild and Step 8 selected synthetic tests").
    - The rebuild repeats the Step 3 command exactly (same `--version`, `--date`, `--decision` and all 46 `--source` arguments; the fixed redaction logs are unchanged), except that `--output` names a new registry path and `--companion-output` (added 2026-11-25) names a new companion path, for example `--output data/consumed/rebuild/consumed_registry_v<N>.json --companion-output data/consumed/rebuild/consumed_registry_v<N>.build.json`.
    - Both paths must be inside the repository, must differ from each other, and must not exist; their folders must already exist (the builder never creates one, so the owner creates `data/consumed/rebuild/` first). The builder checks both before writing either and refuses rather than overwrite, so the original registry and companion are never touched.
    - The output paths are recorded only in the rebuild's own companion, never in the registry, so identical inputs give byte-identical registry files. The owner compares the printed `registry file sha256` with the original's, or runs `(Get-FileHash -Algorithm SHA256 -LiteralPath data/consumed/rebuild/consumed_registry_v<N>.json).Hash.ToLower()` and checks it equals the original's SHA-256.
@@ -184,9 +184,22 @@ Never copy a test pin into `PINS`.
 - **Owner authorization:** the owner explicitly authorized pinning registry v1 and activating the runtime guard together (Step 6).
 - **Pin:** `PINS = ((1, "501943e79a03bef79943f539378f9f4de3d5b4404ed09a3e69f4237770e19ef5"),)` in `scripts/consumed_registry.py`. No other pin exists, and the guard logic is unchanged.
 - **Activation status:** the guard is active. Guarded preparation, export and evaluation no longer refuse with `trust_config_invalid`. They check every input against registry v1 and refuse the whole input on any match. A missing or altered registry file refuses (`registry_unavailable` or `registry_untrusted`). Activation does not unblock training, and no independent fresh evaluation set exists.
-- **Not performed:** the Step 5 reproducibility rebuild.
-- **Pending:** Step 7. A second reviewer, if available, compares the pin with the file and the companion record's registry hash. The owner commits the pin together with `docs/provenance/consumed_registry_v1.build.json`.
+- **Not performed:** the Step 5 reproducibility rebuild. (Later: performed by the owner, and the hash matched; see "Step 5 rebuild and Step 8 selected synthetic tests".)
+- **Pending:** Step 7. A second reviewer, if available, compares the pin with the file and the companion record's registry hash. The owner commits the pin together with `docs/provenance/consumed_registry_v1.build.json`. (Later: completed in commit `ef908c2`; see "Step 7 commit".)
 - **Unchanged:** R10, R-O, R-U and R-B remain unresolved. P5 evaluation is not authorized.
+
+### Step 5 rebuild and Step 8 selected synthetic tests (recorded 2026-11-26)
+
+- **Step 5 reproducibility rebuild:** the owner ran the rebuild outside any AI session, with the Step 3 arguments and new `--output` and `--companion-output` paths. It completed successfully, and the rebuilt registry's SHA-256 matched the pinned original: `501943e79a03bef79943f539378f9f4de3d5b4404ed09a3e69f4237770e19ef5`. The rebuild's companion is not committed or pinned.
+- **Step 8 selected synthetic test suite:** run on owner approval at `HEAD` `ef908c2` with `.venv\Scripts\python.exe -m unittest` on 34 selected test modules (`PYTHONPATH` set to `backend\tests` for the run only). Result: 569 tests run, 567 passed, 2 skipped, 0 failures, 0 errors, exit code 0, 223.2 seconds. The run reported no blocked access to the real `data/` folder. Afterwards Git status was unchanged and the original registry's SHA-256 was still `501943e79a03bef79943f539378f9f4de3d5b4404ed09a3e69f4237770e19ef5`.
+- **Selected suite only, not the full repository suite.** The excluded modules were not run: `test_eval_pipeline`, `test_v1_en_improvement`, `test_csv_pipeline`, `test_evaluation`, `test_experiment_cv`, `test_experiment_integrity`, `test_validate_dataset` and `test_frontend`. They were excluded because they start script subprocesses outside the test sandbox, read real files under `data/` or `artifacts/`, or launch a browser. The two skipped tests were not identified.
+- **What this does not establish:** full test coverage, evaluation readiness, P5 approval or training authorization. Step 7 was completed separately (see "Step 7 commit"). R10, R-O, R-U and R-B remain unresolved. P5 evaluation is not authorized. Training stays blocked.
+
+### Step 7 commit (recorded 2026-11-26)
+
+- **Completed:** on the owner's statement, Step 7 was completed and committed as `ef908c2227315abc604151ca9fffea112250c75a`, message "feat: pin and activate consumed registry v1". That commit contains the pin in `scripts/consumed_registry.py` and the companion record `docs/provenance/consumed_registry_v1.build.json`.
+- **Not recorded here:** whether a second reviewer took part (Step 7 asks for one only if available).
+- **Unchanged:** R10, R-O, R-U and R-B remain unresolved. P5 evaluation is not authorized. Training stays blocked.
 
 ### Step 3 authorization (recorded 2026-11-25)
 

@@ -568,7 +568,7 @@ When training is unblocked, both models must train on exactly the same rows: the
 | Workflow | Status | Use for |
 |---|---|---|
 | `eval_pipeline.py train`, `train-validate` | **Blocked**: refuse before reading anything | Nothing until the consumed-set safeguard is resolved |
-| `eval_pipeline.py check / evaluate` (TF-IDF and XLM-R) | **Protected, and refused until the consumed registry is activated**: manifest, frozen set, leakage, artifact hashes, provenance, no overwriting | All real evaluations and model comparisons |
+| `eval_pipeline.py check / evaluate` (TF-IDF and XLM-R) | **Protected; refused if the pinned consumed registry is missing or does not match its pin**: manifest, frozen set, leakage, artifact hashes, provenance, no overwriting | All real evaluations and model comparisons |
 | `eval_set.py evaluate` (external predictions) | **Retired**: refuses before reading | Nothing |
 | `v1_en_improvement.py analyse`, `verify_backend_inference.py`, `run_experiment_xlmr_470.py check` | **Retired**: historical readers, refuse before reading | Nothing |
 | `train_baseline.py` | **Blocked**: refuses every run | Nothing until the consumed-set safeguard is resolved |
