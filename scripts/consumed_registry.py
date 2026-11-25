@@ -1,6 +1,6 @@
 """The consumed-record guard: no record of a consumed dataset may enter a new dataset or evaluation.
 
-NOT ACTIVATED: PINS is empty, so every guarded operation refuses. See docs/decisions/consumed_registry.md.
+ACTIVATED: PINS holds registry v1 (owner-authorized 2026-11-25). See docs/decisions/consumed_registry.md.
 
 A match on any one of three keys refuses the whole input (nothing is dropped, and there is no override):
 - stable ID: the comment_id trimmed, NFC and casefolded;
@@ -42,7 +42,7 @@ from scripts.validate_dataset import DatasetReadError, load_dataset, normalise_f
 
 # The ONLY trusted registries: ((1, "<file sha256>"), (2, "<file sha256>"), ...). Append by owner-approved,
 # reviewed commit; never remove one, never compute one from the file being checked.
-PINS: tuple[tuple[int, str], ...] = ()
+PINS: tuple[tuple[int, str], ...] = ((1, "501943e79a03bef79943f539378f9f4de3d5b4404ed09a3e69f4237770e19ef5"),)
 REGISTRY_DIR = ROOT / "data" / "consumed"
 FORMAT = "centi-consumed-registry/1"
 NORMALISATION = "centi-match/1"  # any change to match_text() needs a new version and a new registry

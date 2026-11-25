@@ -39,7 +39,7 @@ The register, schema 1 data files, format 1 manifests, split files, reports, che
 `eval_v1_en_01` stays consumed:
 
 - format 1 frozen sets cannot be verified, evaluated or compared by the active tools;
-- every record of every consumed dataset is excluded from new datasets and evaluations, matched by ID, exact text or normalized text, and a match refuses the whole input. The registry for this is not activated, so those operations currently refuse: see [consumed_registry.md](consumed_registry.md).
+- every record of every consumed dataset is excluded from new datasets and evaluations, matched by ID, exact text or normalized text, and a match refuses the whole input. Registry v1 is pinned and the guard is active (2026-11-25): see [consumed_registry.md](consumed_registry.md).
 
 `train-validate` cannot use the pinned historical split: it is temporarily blocked, along with the other training commands and both model classes' `train()` methods, until consumed evaluation records can be reliably excluded. This does not make a fresh independent evaluation set available. None is available.
 

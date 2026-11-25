@@ -1,11 +1,11 @@
 # Consumed-record registry
 
-**Status: the registry is not pinned, not activated and not operational. Whether a registry file has been built (populated) is unverified.** The guard and the builder are implemented and pass their synthetic tests (2026-11-23, temp folders inside the project). The builder's companion build record and `--verify` mode were added and pass synthetic tests (2026-11-25); the builder has not been run on real sources. `PINS` is empty, so every guarded operation refuses.
+**Status: registry v1 is pinned and the runtime guard is activated (owner-authorized 2026-11-25; see "Pinning and activation").** The owner built registry v1 (Step 3), and the owner-run Step 5a verification printed `READY FOR PINNING` with SHA-256 `501943e79a03bef79943f539378f9f4de3d5b4404ed09a3e69f4237770e19ef5`. `PINS` holds `(1, "501943e79a03bef79943f539378f9f4de3d5b4404ed09a3e69f4237770e19ef5")`, so guarded operations check every input against that registry. The Step 5 reproducibility rebuild has not been performed, and Step 7 (second review, and the commit of the pin with its companion record) is pending. R10, R-O, R-U and R-B remain unresolved.
 
 | Phase | Content | Status |
 |---|---|---|
 | 1 | Guard code, synthetic tests, documentation | Implemented. Synthetic tests pass (2026-11-23) |
-| 2 | Builder code (`scripts/build_consumed_registry.py`), then the owner builds the registry locally, approves and commits its pin | Builder implemented and passes synthetic tests (2026-11-23; companion record and `--verify` added 2026-11-25). Step 1 attestation signed. Step 2 hash comparisons run (2026-11-25, all MATCH; owner accepted 2026-11-25; see "Step 2 results"). Population unverified; pinning and activation not done. Step 3 build authorized for the owner to run outside any AI session (recorded 2026-11-25; see "Step 3 authorization"), not yet run. Verification, pinning and activation need separate authorization |
+| 2 | Builder code (`scripts/build_consumed_registry.py`), then the owner builds the registry locally, approves and commits its pin | Builder implemented and passes synthetic tests (2026-11-23; companion record and `--verify` added 2026-11-25). Step 1 attestation signed. Step 2 hash comparisons run (2026-11-25, all MATCH; owner accepted 2026-11-25; see "Step 2 results"). Step 3 build authorized (recorded 2026-11-25; see "Step 3 authorization") and run by the owner. Step 5a verification passed (owner-run). Pinned and activated on owner authorization (2026-11-25; see "Pinning and activation"). Step 5 rebuild not performed; Step 7 commit pending |
 | 3 | Decide whether and how training may resume | Not decided. Training stays blocked |
 
 **No independent fresh evaluation set exists.** Activating the registry would not create one.
@@ -137,9 +137,9 @@ The builder also writes `docs/provenance/consumed_registry_v<N>.build.json` (des
 
 It contains no text, label, ID or record-level hash. Every path, including those in `command`, is repository-relative with forward slashes.
 
-## Phase 2: building and activating (build authorized; verification, pinning and activation not authorized yet)
+## Phase 2: building and activating (v1 built, verified, pinned and activated; Step 5 rebuild not performed; Step 7 pending)
 
-The builder, `scripts/build_consumed_registry.py`, is implemented and passes its synthetic tests (2026-11-23). On 2026-11-25 it gained the fixed redaction-log list, separate hash counts, the companion build record and a read-only `--verify` mode. Its synthetic tests pass (2026-11-25). It has not been verified as run on real sources, and no pin exists.
+The builder, `scripts/build_consumed_registry.py`, is implemented and passes its synthetic tests (2026-11-23). On 2026-11-25 it gained the fixed redaction-log list, separate hash counts, the companion build record and a read-only `--verify` mode. Its synthetic tests pass (2026-11-25). The owner ran it on the real sources for v1 (Step 3), and v1 is pinned (see "Pinning and activation").
 
 1. The owner records the sources, their expected counts and an attestation that the list is complete.
 2. The owner confirms each source against an earlier recorded hash where one exists, so an already altered file is not trusted.
@@ -177,11 +177,22 @@ The builder, `scripts/build_consumed_registry.py`, is implemented and passes its
 
 Never copy a test pin into `PINS`.
 
+### Pinning and activation (recorded 2026-11-25)
+
+- **Step 5a verification:** the owner ran `python scripts/build_consumed_registry.py --verify --version 1` outside any AI session. It printed `READY FOR PINNING: registry v1 sha256 501943e79a03bef79943f539378f9f4de3d5b4404ed09a3e69f4237770e19ef5`.
+- **Read-only hash check:** in the AI session, the SHA-256 of `data/consumed/consumed_registry_v1.json` was computed read-only and equals `501943e79a03bef79943f539378f9f4de3d5b4404ed09a3e69f4237770e19ef5`. The registry was not otherwise read, rebuilt or re-verified in the session.
+- **Owner authorization:** the owner explicitly authorized pinning registry v1 and activating the runtime guard together (Step 6).
+- **Pin:** `PINS = ((1, "501943e79a03bef79943f539378f9f4de3d5b4404ed09a3e69f4237770e19ef5"),)` in `scripts/consumed_registry.py`. No other pin exists, and the guard logic is unchanged.
+- **Activation status:** the guard is active. Guarded preparation, export and evaluation no longer refuse with `trust_config_invalid`. They check every input against registry v1 and refuse the whole input on any match. A missing or altered registry file refuses (`registry_unavailable` or `registry_untrusted`). Activation does not unblock training, and no independent fresh evaluation set exists.
+- **Not performed:** the Step 5 reproducibility rebuild.
+- **Pending:** Step 7. A second reviewer, if available, compares the pin with the file and the companion record's registry hash. The owner commits the pin together with `docs/provenance/consumed_registry_v1.build.json`.
+- **Unchanged:** R10, R-O, R-U and R-B remain unresolved. P5 evaluation is not authorized.
+
 ### Step 3 authorization (recorded 2026-11-25)
 
 The project owner has explicitly authorized Step 3: running the builder committed at `049cf7d` once, against the 46 approved sources in its `SOURCES` table and the fixed P1, P2 and P4 redaction logs in `REDACTION_LOGS`.
 - **Who and where:** the owner runs the build manually, in a normal PowerShell session outside any AI session, because it reads raw project data.
-- **Not yet done:** at the time this is recorded, the build has not been run. No registry or companion record exists.
+- **Not yet done:** at the time this is recorded, the build has not been run. No registry or companion record exists. (Later: the owner ran the build; see "Pinning and activation".)
 - **Not authorized:** the Step 5a verification (`--verify`) of the resulting companion record, pinning (Steps 6–7) and activation each still need separate explicit owner authorization. P5 evaluation is not authorized.
 - **Unchanged:** all owner decisions, the source table, hashes, counts, open risks (R-O, R-U, R-B) and R10.
 

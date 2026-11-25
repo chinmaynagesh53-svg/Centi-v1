@@ -4,7 +4,7 @@ This guide explains how to collect real comments, label them, review the labels 
 
 The **label definitions** are in [dataset_labeling_guide.md](dataset_labeling_guide.md). That guide decides what `positive`, `negative`, `neutral` and `mixed` mean. This document only describes the process around it.
 
-> **Consumed-record guard (Phase 1, not activated).** Dataset preparation, export, readiness, manifests, freezing, verification and evaluation refuse until the [consumed-record registry](decisions/consumed_registry.md) is built and pinned by the owner. The commands below for those steps will refuse. A match later refuses the whole input, with no override. Training stays blocked, and no independent fresh evaluation set exists. Ordinary CSV classification is unaffected.
+> **Consumed-record guard (activated: registry v1 pinned, 2026-11-25).** Dataset preparation, export, readiness, manifests, freezing, verification and evaluation check every input against the pinned [consumed-record registry](decisions/consumed_registry.md). A match refuses the whole input, with no override. Training stays blocked, and no independent fresh evaluation set exists. Ordinary CSV classification is unaffected.
 
 ## 1. The goal
 

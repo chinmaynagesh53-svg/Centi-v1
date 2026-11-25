@@ -72,7 +72,7 @@ In development. **No production model is installed or selected**: `backend/train
 - English XLM-RoBERTa candidate `xlmr_tv_v1_en_01` (epoch 8): loads only as `research_only` (no production provenance). Its validation accuracy of 0.9152 meets the 0.90 target, but it is optimistic: the same validation set selected epoch 8, so it is not an independent estimate. Not installed.
 - The mixed-sentiment breakdown extractor is not built (the app reports the breakdown as unavailable), and Supabase is not connected. Both are out of scope for now.
 - The web application is localhost-only, with no login and no database.
-- The registry guard and builder are implemented and pass synthetic tests. Real registry population is unverified; the registry is not pinned or activated.
+- The registry guard and builder are implemented and pass synthetic tests. Registry v1 was built and verified by the owner, then pinned and activated on owner authorization (2026-11-25). Training stays blocked.
 - Every classification output (API responses, the page, the classified CSV's `data_use_notice` column and the command-line summary) carries the data-use notice: for project data collected so far, permission was not obtained; it is used under the project owner's accepted risk for non-commercial education. Do not redistribute the data or models trained on it.
 
 ## Privacy
