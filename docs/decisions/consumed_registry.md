@@ -5,7 +5,7 @@
 | Phase | Content | Status |
 |---|---|---|
 | 1 | Guard code, synthetic tests, documentation | Implemented. Synthetic tests pass (2026-11-23) |
-| 2 | Builder code (`scripts/build_consumed_registry.py`), then the owner builds the registry locally, approves and commits its pin | Builder implemented and passes synthetic tests (2026-11-23; companion record and `--verify` added 2026-11-25). Step 1 attestation signed. Step 2 hash comparisons run (2026-11-25, all MATCH; owner accepted 2026-11-25; see "Step 2 results"). Population unverified; pinning and activation not done. Needs separate authorization |
+| 2 | Builder code (`scripts/build_consumed_registry.py`), then the owner builds the registry locally, approves and commits its pin | Builder implemented and passes synthetic tests (2026-11-23; companion record and `--verify` added 2026-11-25). Step 1 attestation signed. Step 2 hash comparisons run (2026-11-25, all MATCH; owner accepted 2026-11-25; see "Step 2 results"). Population unverified; pinning and activation not done. Step 3 build authorized for the owner to run outside any AI session (recorded 2026-11-25; see "Step 3 authorization"), not yet run. Verification, pinning and activation need separate authorization |
 | 3 | Decide whether and how training may resume | Not decided. Training stays blocked |
 
 **No independent fresh evaluation set exists.** Activating the registry would not create one.
@@ -137,13 +137,13 @@ The builder also writes `docs/provenance/consumed_registry_v<N>.build.json` (des
 
 It contains no text, label, ID or record-level hash. Every path, including those in `command`, is repository-relative with forward slashes.
 
-## Phase 2: building and activating (not authorized yet)
+## Phase 2: building and activating (build authorized; verification, pinning and activation not authorized yet)
 
 The builder, `scripts/build_consumed_registry.py`, is implemented and passes its synthetic tests (2026-11-23). On 2026-11-25 it gained the fixed redaction-log list, separate hash counts, the companion build record and a read-only `--verify` mode. Its synthetic tests pass (2026-11-25). It has not been verified as run on real sources, and no pin exists.
 
 1. The owner records the sources, their expected counts and an attestation that the list is complete.
 2. The owner confirms each source against an earlier recorded hash where one exists, so an already altered file is not trusted.
-3. The owner runs the builder once, locally, outside any AI session. It reads only IDs, text and redaction-log hashes, never labels, split files or `eval_set.csv`. The consumed datasets' text includes protected rows, so this read needs explicit authorization.
+3. The owner runs the builder once, locally, outside any AI session. It reads only IDs, text and redaction-log hashes, never labels, split files or `eval_set.csv`. The consumed datasets' text includes protected rows, so this read needs explicit authorization. The owner has given it (see "Step 3 authorization" below).
    The builder takes exactly the 46 sources in its fixed `SOURCES` table, each as `--source ID PATH RECORDS KIND:SHA256` (see "Source table" below).
 4. The builder never overwrites or deletes a file and never edits the pins.
    - The output must be `data/consumed/consumed_registry_v<N>.json`. The folders `data/consumed/` and `docs/provenance/` must already exist; it creates none.
@@ -170,6 +170,14 @@ The builder, `scripts/build_consumed_registry.py`, is implemented and passes its
 8. Run the synthetic test suite before relying on the guard.
 
 Never copy a test pin into `PINS`.
+
+### Step 3 authorization (recorded 2026-11-25)
+
+The project owner has explicitly authorized Step 3: running the builder committed at `049cf7d` once, against the 46 approved sources in its `SOURCES` table and the fixed P1, P2 and P4 redaction logs in `REDACTION_LOGS`.
+- **Who and where:** the owner runs the build manually, in a normal PowerShell session outside any AI session, because it reads raw project data.
+- **Not yet done:** at the time this is recorded, the build has not been run. No registry or companion record exists.
+- **Not authorized:** the Step 5a verification (`--verify`) of the resulting companion record, pinning (Steps 6–7) and activation each still need separate explicit owner authorization. P5 evaluation is not authorized.
+- **Unchanged:** all owner decisions, the source table, hashes, counts, open risks (R-O, R-U, R-B) and R10.
 
 ### Step 2 results (2026-11-25)
 
@@ -215,7 +223,7 @@ The reconciliation found that the substantive G-0 requirements are satisfied in 
 
 The signed attestation remains unchanged. Its earlier DRAFT and outstanding-commit status statements are historical text and are superseded by this dated reconciliation.
 
-This reconciliation does not authorize Phase 2 Step 3, consumed-registry construction, pinning, activation, or P5 evaluation. Step 3 requires separate explicit owner authorization, and the build must be run by the owner outside any AI session.
+This reconciliation does not authorize Phase 2 Step 3, consumed-registry construction, pinning, activation, or P5 evaluation. Step 3 required separate explicit owner authorization, which has since been given (see "Step 3 authorization" above). The build must be run by the owner outside any AI session.
 
 P6's directory condition is satisfied. During the owner-authorized read-only redaction-log investigation (2026-11-25), `data/annotations/working/review_23_privacy_followup_log.csv` was found to exist as a regular file, and its raw-byte SHA-256 matched the value recorded in `dataset_review_23.json`: `543a5c42d2d8b6fb3fe48ff9ec82b684f719c08d6fcb4076643dccc72dd405c6`. This establishes current file existence and hash agreement only. It does not establish historical consumption, completeness or approval to select P6. Decision 13(c)'s exclusion of the P6 hash from Step 2 is unchanged. P6 remains held pending provenance clarification and is not selected.
 
