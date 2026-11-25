@@ -1,11 +1,11 @@
 # Consumed-record registry
 
-**Status: the registry is not pinned, not activated and not operational. Whether a registry file has been built (populated) is unverified.** The guard and the builder are implemented and pass their synthetic tests (2026-11-23, temp folders inside the project). `PINS` is empty, so every guarded operation refuses.
+**Status: the registry is not pinned, not activated and not operational. Whether a registry file has been built (populated) is unverified.** The guard and the builder are implemented and pass their synthetic tests (2026-11-23, temp folders inside the project). The builder's companion build record and `--verify` mode were added and pass synthetic tests (2026-11-25); the builder has not been run on real sources. `PINS` is empty, so every guarded operation refuses.
 
 | Phase | Content | Status |
 |---|---|---|
 | 1 | Guard code, synthetic tests, documentation | Implemented. Synthetic tests pass (2026-11-23) |
-| 2 | Builder code (`scripts/build_consumed_registry.py`), then the owner builds the registry locally, approves and commits its pin | Builder implemented and passes synthetic tests (2026-11-23). Step 1 attestation signed. Step 2 hash comparisons run (2026-11-25, all MATCH; owner accepted 2026-11-25; see "Step 2 results"). Population unverified; pinning and activation not done. Needs separate authorization |
+| 2 | Builder code (`scripts/build_consumed_registry.py`), then the owner builds the registry locally, approves and commits its pin | Builder implemented and passes synthetic tests (2026-11-23; companion record and `--verify` added 2026-11-25). Step 1 attestation signed. Step 2 hash comparisons run (2026-11-25, all MATCH; owner accepted 2026-11-25; see "Step 2 results"). Population unverified; pinning and activation not done. Needs separate authorization |
 | 3 | Decide whether and how training may resume | Not decided. Training stays blocked |
 
 **No independent fresh evaluation set exists.** Activating the registry would not create one.
@@ -118,17 +118,53 @@ No other field is accepted. There is no text, label, username, post ID, URL or s
 
 Versions are additive. Every pinned version must be present and valid, and their union is enforced.
 
+### Companion build record
+
+The builder also writes `docs/provenance/consumed_registry_v<N>.build.json` (design decision 4). It is the only build file committed; the registry stays local. It uses the same canonical bytes as the registry.
+
+| Field | Content |
+|---|---|
+| `format` | `centi-consumed-registry-build/1` |
+| `version` | Integer N |
+| `created` | `date` and `decision`, as in the registry |
+| `registry` | `path`, `sha256` (of the registry file) and `counts` (as in the registry) |
+| `hash_counts` | `from_source_text`, `from_redaction_logs`, `in_both`, `registry_text_sha256` |
+| `sources` | List of `name`, `path`, `sha256`, `records`, `expected_sha256` (or null), sorted by `name` |
+| `redaction_logs` | List of `id`, `path`, `sha256`, in the builder's approved order |
+| `builder` | `path` and `sha256` of `scripts/build_consumed_registry.py` |
+| `runtime` | `python` and `pandas` versions |
+| `command` | The builder's arguments, as a list |
+
+It contains no text, label, ID or record-level hash. Every path, including those in `command`, is repository-relative with forward slashes.
+
 ## Phase 2: building and activating (not authorized yet)
 
-The builder, `scripts/build_consumed_registry.py`, is implemented and passes its synthetic tests (2026-11-23). It has not been verified as run on real sources, and no pin exists.
+The builder, `scripts/build_consumed_registry.py`, is implemented and passes its synthetic tests (2026-11-23). On 2026-11-25 it gained the fixed redaction-log list, separate hash counts, the companion build record and a read-only `--verify` mode. Its synthetic tests pass (2026-11-25). It has not been verified as run on real sources, and no pin exists.
 
 1. The owner records the sources, their expected counts and an attestation that the list is complete.
 2. The owner confirms each source against an earlier recorded hash where one exists, so an already altered file is not trusted.
 3. The owner runs the builder once, locally, outside any AI session. It reads only IDs, text and redaction-log hashes, never labels, split files or `eval_set.csv`. The consumed datasets' text includes protected rows, so this read needs explicit authorization.
-4. The builder never overwrites a file and never edits the pins. It prints counts and the file hash only.
+4. The builder never overwrites or deletes a file and never edits the pins.
+   - The output must be `data/consumed/consumed_registry_v<N>.json`. The folders `data/consumed/` and `docs/provenance/` must already exist; it creates none.
+   - It refuses if the registry or its companion already exists.
+   - It writes the companion build record `docs/provenance/consumed_registry_v<N>.build.json` first, then the registry.
+   - If the registry write fails, the companion is left in place and a message says so. That companion is incomplete and must not be committed or pinned.
+   - It prints the counts, the separate hash counts (from source text, from redaction logs, in both, in the registry), the registry file's SHA-256 and the companion's path. It prints no text, ID or record hash.
 5. The owner rebuilds and confirms that the hash is identical.
+   - 5a. The owner runs the builder's read-only verification (design decision 6, 2026-11-25): `python scripts/build_consumed_registry.py --verify --version <N>`. It checks that:
+     - the companion exists, is in canonical bytes, has exactly the build record fields and the right format and version;
+     - its registry path is `data/consumed/consumed_registry_v<N>.json`, and the registry file exists with the SHA-256 the companion records;
+     - the guard's own parser accepts the registry, and its counts, `created` and sources (name, SHA-256, records) equal the companion's;
+     - the hash counts reconcile: from source text + from redaction logs − in both = the registry's `text_sha256` count;
+     - the redaction logs (IDs, paths, hashes, in order) equal the builder's approved list;
+     - every recorded path is repository-relative with forward slashes;
+     - the recorded command matches the companion's own fields;
+     - the builder hash equals the current builder, and Git shows the builder is tracked and unchanged against `HEAD`;
+     - the recorded runtime versions are not empty.
+
+     It opens files for reading only, re-reads no source or log file, writes nothing and never edits `PINS`. It prints `READY FOR PINNING` with the registry hash and companion path (exit code 0), or `NOT READY FOR PINNING` with the reason (exit code 1). Only `READY FOR PINNING` permits going on to step 6. A failed or missing verification means the registry is not ready for pinning. The runtime guard is unchanged and trusts only the pin.
 6. The owner adds `(version, sha256)` to `PINS` in `scripts/consumed_registry.py`.
-7. A second reviewer, if available, compares the pin with the file and checks that no earlier pin was removed or changed. The owner commits it.
+7. A second reviewer, if available, compares the pin with the file and with the companion record's registry hash, and checks that no earlier pin was removed or changed. The owner commits the pin together with the companion record at `docs/provenance/consumed_registry_v<N>.build.json`.
 8. Run the synthetic test suite before relying on the guard.
 
 Never copy a test pin into `PINS`.
@@ -183,7 +219,7 @@ P6's directory condition is satisfied. During the owner-authorized read-only red
 
 ### Redaction-log selection and Step 3 auditability requirements (2026-11-25)
 
-Owner decisions recorded on 2026-11-25. They select the redaction logs to pass to the builder with `--redaction-log`. They do not authorize Step 3, the build, pinning, activation or P5.
+Owner decisions recorded on 2026-11-25. They select the redaction logs the builder must use. Under design decision 7 below, the selection is enforced by a fixed list in the builder, not passed with `--redaction-log`. They do not authorize Step 3, the build, pinning, activation or P5.
 
 **Selected logs**
 
@@ -205,7 +241,7 @@ Owner decisions recorded on 2026-11-25. They select the redaction logs to pass t
 
 **Mandatory Step 3 auditability requirements**
 
-These are newly accepted owner requirements. The current builder implements none of them. Step 3 must not proceed until each is implemented and verified:
+These are newly accepted owner requirements. Step 3 must not proceed until each is implemented and verified:
 
 1. Verify every selected redaction log's raw-byte SHA-256 against its approved value before consuming it.
 2. Reject missing, unexpected or mismatched selected inputs.
@@ -213,12 +249,42 @@ These are newly accepted owner requirements. The current builder implements none
 4. Record the exact builder command and the resulting registry hash.
 5. Distinguish source-record hashes from redaction-log hashes in the build evidence.
 
+**Implementation status (2026-11-25).** The builder implements requirements 1–5 and passes its synthetic tests. It has not been run on real sources, so none is verified on the real files.
+1. It checks each selected log's raw-byte SHA-256 against its approved value before parsing it.
+2. It refuses a missing, mismatched, empty or invalid selected log, and an approved list that is invalid or repeats an ID, path or hash. Logs cannot be passed as arguments.
+3. The companion build record holds each selected log's ID, path and hash. `--verify` checks them against the approved list.
+4. The companion holds the builder command (repository-relative paths) and the registry hash.
+5. The companion's `hash_counts` give hashes from source text, from redaction logs and in both, separately.
+
 **Limitations**
 - R10 remains unresolved: it is not established that `original_text_sha256` hashes the text before redaction.
 - P6 and P10 are not approved. P5 is not selected.
-- The current builder does not verify redaction-log file hashes and does not record the selected log paths.
 - The recorded baseline hashes have not yet been reverified as part of a build.
 - Selecting a log does not by itself establish historical consumption.
+
+### Step 3 builder design decisions (2026-11-25)
+
+Owner decisions recorded on 2026-11-25. They settle design direction only. They do not authorize builder or guard implementation, tests, registry construction, pinning, activation or P5 evaluation.
+
+1. **Source hashes:** the mandatory source-hash requirements are not expanded. The existing source-hash policy is retained.
+2. **Companion build record:** it is committed alongside the consumed registry, subject to repository policy.
+3. **Registry format:** a separate companion build record is accepted. The existing registry format (`centi-consumed-registry/1`) is not changed.
+
+**Repository policy at the time of recording**
+- `data/*` is Git-ignored (`.gitignore` line 27), so every file under `data/consumed/` is ignored.
+- This record treats the registry file as Git-ignored and sensitive (see "Registry file"). The committed artefact is its pin in `PINS`, not the file.
+- This section does not change any ignore rule.
+
+**Further owner decisions (2026-11-25).** The owner approved four design recommendations. Like decisions 1–3, they settle design direction only and authorize no implementation, tests, build, pinning, activation or P5.
+
+4. **Application of decision 2:** only the companion build record is committed, at the tracked path `docs/provenance/consumed_registry_v<N>.build.json`. The registry file stays local, Git-ignored and sensitive. Neither file is force-added, and no ignore exception is made.
+5. **Empty logs:** the builder refuses a selected redaction log with no data rows.
+6. **Pre-pin gate:** before pinning, the companion record must pass a read-only verification (Phase 2 steps 5a and 7). The runtime guard is unchanged and still trusts the pin alone.
+7. **Log selection:** the approved redaction logs are a fixed list in the builder, changed only by a reviewed commit (like `PINS`). The free-form `--redaction-log` option is removed.
+
+Implementation status (2026-11-25): decisions 4–7 are implemented in the builder; see Phase 2 steps 4 and 5a. This does not authorize Step 3, the build, pinning, activation or P5.
+
+**Limitation:** R10 remains unresolved. Verifying a log's raw-byte hash establishes that the file is unchanged. It does not establish that `original_text_sha256` hashes the text before redaction.
 
 ## Limits
 
