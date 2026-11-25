@@ -179,7 +179,46 @@ The signed attestation remains unchanged. Its earlier DRAFT and outstanding-comm
 
 This reconciliation does not authorize Phase 2 Step 3, consumed-registry construction, pinning, activation, or P5 evaluation. Step 3 requires separate explicit owner authorization, and the build must be run by the owner outside any AI session.
 
-P6's directory condition is satisfied; P6 file existence, hash and completeness remain unverified.
+P6's directory condition is satisfied. During the owner-authorized read-only redaction-log investigation (2026-11-25), `data/annotations/working/review_23_privacy_followup_log.csv` was found to exist as a regular file, and its raw-byte SHA-256 matched the value recorded in `dataset_review_23.json`: `543a5c42d2d8b6fb3fe48ff9ec82b684f719c08d6fcb4076643dccc72dd405c6`. This establishes current file existence and hash agreement only. It does not establish historical consumption, completeness or approval to select P6. Decision 13(c)'s exclusion of the P6 hash from Step 2 is unchanged. P6 remains held pending provenance clarification and is not selected.
+
+### Redaction-log selection and Step 3 auditability requirements (2026-11-25)
+
+Owner decisions recorded on 2026-11-25. They select the redaction logs to pass to the builder with `--redaction-log`. They do not authorize Step 3, the build, pinning, activation or P5.
+
+**Selected logs**
+
+| ID | Path | Accepted SHA-256 |
+|---|---|---|
+| P1 | `data/annotations/working/review_08_privacy_log_combined.csv` | `c69d673f257d3b956d72ebc4f793bfa1b4b25a33186dd5dc2eec6b7ba017cd43` |
+| P2 | `data/annotations/working/twx384_02_privacy_log.csv` | `d2b1f20897ed33196f66e855702b142853fbc4cb31a8af402b69f93b13f1ed16` |
+| P4 | `data/annotations/working/twx627_01_privacy_applied_log.csv` | `56d1833a9a8f5d61e1e853ddb021f3953624dd2d032eb151bc29fbd955dacf3b` |
+
+- These values match the previously recorded baselines ([inventory record](consumed_registry_inventory_record.md) §4; Step 2 results above). They must be verified against the actual files immediately before the owner-run build.
+- P2: the owner's instruction gave a 63-character value with one character missing. On 2026-11-25 the owner chose the recorded 64-character baseline shown here.
+
+**Other candidate dispositions**
+- **P3** (`twx384_07_privacy_followup_log.csv`): held pending the R10 investigation.
+- **P5** (`review_03_privacy_log.csv`): not selected. Its session-only hash evidence is accepted, but that does not authorize its inclusion.
+- **P6** (`review_23_privacy_followup_log.csv`): held pending provenance clarification.
+- **P10** (`review_06_privacy_pilot_log.csv`): held pending pilot provenance clarification.
+- **P11** (`twx622_02_privacy_log.csv`): excluded. TWX622 remains outside the selected registry scope.
+
+**Mandatory Step 3 auditability requirements**
+
+These are newly accepted owner requirements. The current builder implements none of them. Step 3 must not proceed until each is implemented and verified:
+
+1. Verify every selected redaction log's raw-byte SHA-256 against its approved value before consuming it.
+2. Reject missing, unexpected or mismatched selected inputs.
+3. Preserve the exact selected paths and hashes in the registry output or in a durable companion build record.
+4. Record the exact builder command and the resulting registry hash.
+5. Distinguish source-record hashes from redaction-log hashes in the build evidence.
+
+**Limitations**
+- R10 remains unresolved: it is not established that `original_text_sha256` hashes the text before redaction.
+- P6 and P10 are not approved. P5 is not selected.
+- The current builder does not verify redaction-log file hashes and does not record the selected log paths.
+- The recorded baseline hashes have not yet been reverified as part of a build.
+- Selecting a log does not by itself establish historical consumption.
 
 ## Limits
 
