@@ -5,7 +5,7 @@
 | Phase | Content | Status |
 |---|---|---|
 | 1 | Guard code, synthetic tests, documentation | Implemented. Synthetic tests pass (2026-11-23) |
-| 2 | Builder code (`scripts/build_consumed_registry.py`), then the owner builds the registry locally, approves and commits its pin | Builder implemented and passes synthetic tests (2026-11-23). Population unverified; pinning and activation not done. Needs separate authorization |
+| 2 | Builder code (`scripts/build_consumed_registry.py`), then the owner builds the registry locally, approves and commits its pin | Builder implemented and passes synthetic tests (2026-11-23). Step 1 attestation signed. Step 2 hash comparisons run (2026-11-25, all MATCH; owner accepted 2026-11-25; see "Step 2 results"). Population unverified; pinning and activation not done. Needs separate authorization |
 | 3 | Decide whether and how training may resume | Not decided. Training stays blocked |
 
 **No independent fresh evaluation set exists.** Activating the registry would not create one.
@@ -132,6 +132,54 @@ The builder, `scripts/build_consumed_registry.py`, is implemented and passes its
 8. Run the synthetic test suite before relying on the guard.
 
 Never copy a test pin into `PINS`.
+
+### Step 2 results (2026-11-25)
+
+Read-only SHA-256 checks of raw file bytes (`sha256sum -b`), run on the owner's authorization. No file contents, rows, labels or counts were read. Scope, baselines and gaps follow the [inventory record](consumed_registry_inventory_record.md) and the signed [step-1 attestation](consumed_registry_phase2_step1_attestation.md) (section 8 decisions). A match shows that the file's bytes equal the earlier recorded hash. It does not show that the file was used historically, and it does not detect unrecorded runs (R-U).
+
+**Registered candidates (47)**
+- **21 with an earlier recorded hash:** all exist, and all MATCH.
+- **9 byte-identical duplicates (inventory §3.3):** all exist, and each is byte-identical to its registered twin now (decision 10). These hashes were computed to compare twins. They are not earlier recorded baselines.
+- **26 with session hashes only:** not compared. They have no earlier recorded hash, and none was invented (G-7, decision 9). Their existence was not checked.
+
+**Provenance and lineage files with a recorded path and baseline (11), all MATCH:** P1, P2, P3, P4, P7 (baseline from `docs/provenance/xlmr_tv_v1_en_01_retrospective_attestation.md:126`, decision 13(a)), P8, the merged manifest and `dataset_review_22.json` (P9), L2, L3 and L4.
+
+**L5–L9, all MATCH.** The baseline and the current hash are identical for each file.
+
+| ID | Path (owner-confirmed) | SHA-256 |
+|---|---|---|
+| L5 | `data/annotations/worksheets/language_confirmation_TWX384.csv` | `31141425e5c4c45710c39adabe5e503c48a7e618be35eca1c25a8c7449ee2ce1` |
+| L6 | `data/annotations/worksheets/language_confirmation_TWX384_owner_01.csv` | `82378b0b4161d06f6fce962589a5eaa112911c20d84f9e20113c6046447db5ae` |
+| L7 | `data/annotations/worksheets/adjudication_TWX384_done.csv` | `d8c4d33ac79ad83038365440271928a2da9657f3a08e54a188fff122f940ba83` |
+| L8 | `data/annotations/worksheets/adjudication_TWX627.csv` | `ed7706b1ac3f89a02c17de51a30095767cdb7da618cc005d8cf77b947c4cacfa` |
+| L9 | `data/annotations/worksheets/adjudication_TWX627_batch_02.csv` | `436fa1c1e29bc0441ae066f9962c9d57d308e390b2d801db3023a98194d0b5d9` |
+
+- The inventory recorded only file names and baselines for L5–L9 (U-P1). The owner confirmed each directory before hashing.
+- A second L5 candidate, `data/imports/x_fresh_384/language_confirmation_TWX384.csv`, was not opened or hashed. If it is a byte-identical copy, this check cannot tell which file was used historically.
+- The logs cited for L8 and L9 were not opened to check what they state.
+
+**Not checked or unresolved (unchanged)**
+- The six P9 manifests without a recorded hash. Other files without a recorded path or baseline remain as documented in the inventory record and the attestation.
+- P6: its hash is not used at step 2 (decision 13(c)). N4 (decision 2), X1, N1 and N2 (decision 11) are outside the step-2 hash check.
+- R-O (an omitted consumed file), R-U (unrecorded runs) and R-B (undocumented baseline runs) remain open.
+- Expected counts, owner decisions and the pre-build condition G-0 (decision 14) are not changed by this section.
+
+**Status**
+- Every in-scope source with an earlier recorded hash and a confirmed path has been compared, and all match.
+- The step reads "the owner confirms each source". **Owner acceptance (2026-11-25):** the owner explicitly accepts these results; the limitations, exclusions and unresolved risks above; that a matching hash shows byte equality with a recorded baseline, not historical consumption; that files without a recorded baseline or confirmed path remain unchecked; and that R-O, R-U and R-B remain unresolved. Step 2 is complete for the sources in scope, within these limits.
+- This section does not establish Phase 2 readiness. It does not authorize step 3, pinning, activation, P5 or any evaluation.
+
+### G-0 completion reconciliation (2026-11-25)
+
+The project owner reviewed the G-0 pre-build conditions against the committed Git evidence and the recorded Phase 2 Step 1 and Step 2 results.
+
+The reconciliation found that the substantive G-0 requirements are satisfied in Git, subject to the recorded limitations and qualifications.
+
+The signed attestation remains unchanged. Its earlier DRAFT and outstanding-commit status statements are historical text and are superseded by this dated reconciliation.
+
+This reconciliation does not authorize Phase 2 Step 3, consumed-registry construction, pinning, activation, or P5 evaluation. Step 3 requires separate explicit owner authorization, and the build must be run by the owner outside any AI session.
+
+P6's directory condition is satisfied; P6 file existence, hash and completeness remain unverified.
 
 ## Limits
 
