@@ -115,9 +115,16 @@ that.
 - **P13 accepted gaps:** for example, `truncates()` has not been checked with the real tokenizer (P13 close record §3).
 - **O4(a) record:** no archived evidence folder, and no network monitoring (O4(a) record §8).
 - **Pretraining cutoff:** 31 December 2018 is an operational boundary, not a proven cutoff (readiness §4).
-- **Line endings:** `.gitattributes` fixes line endings for `*.py` only. With `core.autocrlf=true`, a later checkout of
-  this JSON file could rewrite it with CRLF, which would change its SHA-256. The route hashes the bytes on disk, so the
-  file must keep the exact bytes hashed above.
+- **Line endings (risk found 2026-11-27, resolved the same day):** when this record was first committed
+  (`a4b9bc9`), `.gitattributes` fixed line endings for `*.py` only. With `core.autocrlf=true`, a later checkout of
+  this JSON file could have rewritten it with CRLF, which would change its SHA-256. The route hashes the bytes on
+  disk, so the file must keep the exact bytes hashed above. **Resolved** in commit
+  `299d85ac8b476f299cebe18b477c73f9dd4249b6`, which adds the rule `docs/decisions/*.json -text` to `.gitattributes`.
+  The rule turns off Git's text line-ending conversion for JSON files under `docs/decisions/`, so Git stores and
+  writes them byte for byte. Verified after that commit: `git check-attr` reports `text: unset` for the P5 file. The
+  committed Git blob and the working-tree file both still have SHA-256
+  `abacfe5e6afa9a6cc1dc2b5a189bf75740ca725c92ba78a9011d496d22a478a7`. The file has LF-only line endings and is valid
+  JSON. The rule was checked with `git check-attr` and `git ls-files --eol`, not with an actual checkout.
 
 ## 8. Not done by this cycle
 
