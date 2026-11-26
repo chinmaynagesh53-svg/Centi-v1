@@ -89,3 +89,14 @@ does not reword them. An AI coding assistant recorded it from the owner's instru
 
 This record does not address whether implementing consumed-registry builder decisions 4–7 and 6a–6c was authorised;
 that question stays open.
+
+**Correction (2026-11-26).** That question is now answered: the owner confirmed that the earlier implementation
+authorization covered builder decisions 4–7 and 6a–6c. See "Owner decision (2026-11-26): retrospective implementation
+authorization" in `docs/decisions/consumed_registry.md`. It authorizes no new work.
+
+## Addendum 2026-11-26: accepted check-then-load race
+
+Accepted limitation (2026-11-26, owner). Check-then-load race: the route and model wrapper hash the model files before
+loading them, and step 10 re-checks afterwards. Files could be swapped between integrity checking and loading, then
+restored before the later recheck; this would not be detected. The race is accepted for this version, not eliminated.
+M1 does not remove it.

@@ -129,7 +129,7 @@ The builder also writes `docs/provenance/consumed_registry_v<N>.build.json` (des
 | `created` | `date` and `decision`, as in the registry |
 | `registry` | `path`, `sha256` (of the registry file) and `counts` (as in the registry) |
 | `hash_counts` | `from_source_text`, `from_redaction_logs`, `in_both`, `registry_text_sha256` |
-| `sources` | List of `name`, `path`, `sha256`, `records`, `expected_sha256` (or null), sorted by `name` |
+| `sources` | List of `name`, `path`, `sha256`, `records`, `expected_sha256` (or null), sorted by `name`. **Corrected 2026-11-26:** the wording "`expected_sha256` (or null)" above is stale, and the field list is incomplete. Each source has seven fields: `name`, `path`, `sha256`, `records` (observed count), `expected_records` (expected count; may be `null` when unknown), `expected_sha256` (never null) and `hash_check` (`recorded` or `session`); see "Source table". Still sorted by `name` (the registry's own `sources` are sorted by `sha256`). |
 | `redaction_logs` | List of `id`, `path`, `sha256`, in the builder's approved order |
 | `builder` | `path` and `sha256` of `scripts/build_consumed_registry.py` |
 | `runtime` | `python` and `pandas` versions |
@@ -146,7 +146,7 @@ The builder, `scripts/build_consumed_registry.py`, is implemented and passes its
 3. The owner runs the builder once, locally, outside any AI session. It reads only IDs, text and redaction-log hashes, never labels, split files or `eval_set.csv`. The consumed datasets' text includes protected rows, so this read needs explicit authorization. The owner has given it (see "Step 3 authorization" below).
    The builder takes exactly the 46 sources in its fixed `SOURCES` table, each as `--source ID PATH RECORDS KIND:SHA256` (see "Source table" below).
 4. The builder never overwrites or deletes a file and never edits the pins.
-   - The output must be `data/consumed/consumed_registry_v<N>.json`. The folders `data/consumed/` and `docs/provenance/` must already exist; it creates none.
+   - The output must be `data/consumed/consumed_registry_v<N>.json`. The folders `data/consumed/` and `docs/provenance/` must already exist; it creates none. (**Corrected 2026-11-26:** this path applies unless `--companion-output` is supplied for a Step 5 reproducibility rebuild, which writes both outputs to new paths; see step 5.)
    - It refuses if the registry or its companion already exists.
    - It writes the companion build record `docs/provenance/consumed_registry_v<N>.build.json` first, then the registry.
    - If the registry write fails, the companion is left in place and a message says so. That companion is incomplete and must not be committed or pinned.
@@ -296,6 +296,8 @@ These are newly accepted owner requirements. Step 3 must not proceed until each 
 4. The companion holds the builder command (repository-relative paths) and the registry hash.
 5. The companion's `hash_counts` give hashes from source text, from redaction logs and in both, separately.
 
+**Correction (2026-11-26).** The implementation status above ("It has not been run on real sources, so none is verified on the real files") is out of date. Later, the owner ran the builder on the real sources (Step 3); the owner-run Step 5a run (recorded under "Pinning and activation" as `python scripts/build_consumed_registry.py --verify --version 1`) printed `READY FOR PINNING` for registry v1 before pinning; and the owner ran the Step 5 rebuild, whose hash matched. Step 5a checked the registry and companion record before pinning; no verification of the pinned registry after pinning is recorded. The Step 8 selected synthetic suite passed at `ef908c2`: 569 tests run, 567 passed, 2 skipped, across 34 modules; this is not the full repository suite. Limitations: no fresh-clone run is recorded; no `--verify` run after pinning is recorded; the exact builder version used for Step 5a has not been established, so it is not claimed that the historical-builder Git ancestry check was exercised against real Git.
+
 **Limitations**
 - R10 remains unresolved: it is not established that `original_text_sha256` hashes the text before redaction.
 - P6 and P10 are not approved. P5 is not selected.
@@ -324,6 +326,8 @@ Owner decisions recorded on 2026-11-25. They settle design direction only. They 
 
 Implementation status (2026-11-25): decisions 4–7 are implemented in the builder; see Phase 2 steps 4 and 5a. This does not authorize Step 3, the build, pinning, activation or P5.
 
+**Owner decision (2026-11-26): retrospective implementation authorization.** The owner confirms that the earlier "Yes, proceed" implementation authorization covered all consumed-registry builder decisions 4–7 (above) and 6a–6c (see "Source table" below), including implementation that may have occurred before that authorization. This clarifies authorization for the previously approved implementation scope only. It does not authorize new implementation, tests, registry build, verification, activation, staging, commit or push. Recorded by an AI coding assistant from the owner's instruction; it is not a signature.
+
 **Limitation:** R10 remains unresolved. Verifying a log's raw-byte hash establishes that the file is unchanged. It does not establish that `original_text_sha256` hashes the text before redaction.
 
 ### Source table (owner decisions A–D, 6a–6c, 2026-11-25)
@@ -347,6 +351,8 @@ The owner settled the builder's source inputs on 2026-11-25. These decisions do 
 - Each source's hash is checked against the table before the file is parsed. A refusal names the kind ("differs from the session-only hash"). A source with no data rows is refused whether its count is known or unknown.
 - Each companion source records `records` (observed), `expected_records` (the table's count, `null` for unknown), `expected_sha256` and `hash_check` (`recorded` or `session`). The recorded command writes `unknown` and the labelled hash. The registry format is unchanged: its `sources[].records` is the observed count.
 - `--verify` also refuses a companion whose sources differ from `SOURCES` in IDs, paths, expected counts, hash kinds or hashes, or whose known expected count differs from the observed count.
+
+**Correction (2026-11-26).** The implementation status above ("The tests have not been run. The builder has not been run on real sources.") is out of date; see the correction under "Mandatory Step 3 auditability requirements" for the owner-run Step 3 build, the owner-run Step 5a run (`READY FOR PINNING`, before pinning), the matching Step 5 rebuild, the Step 8 selected synthetic suite at `ef908c2` (569 run, 567 passed, 2 skipped, 34 modules; not the full suite) and the limitations that remain (no fresh-clone run, no `--verify` after pinning, Step 5a builder version not established).
 
 ## Limits
 
