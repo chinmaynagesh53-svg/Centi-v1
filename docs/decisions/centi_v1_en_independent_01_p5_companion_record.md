@@ -1,0 +1,133 @@
+# Record: P5 pre-registration companion for `centi_v1_en_independent_01` (DRAFT)
+
+**Date:** 2026-11-27. This record was written on that date. It does not backdate any approval or other record.
+**Authority:** the project owner's instruction of 2026-11-27, given in the Claude Code session, to draft the P5 JSON
+and this companion record, pinning commit `dd264af`. The owner resolved the three outstanding P5 decisions on the same
+date (§2). An AI coding assistant drafted both files. It is not a signature.
+**Status:** **DRAFT, not yet dated or approved by the owner.** P5 is approved only when the owner records that
+approval (§9). This record and the P5 file authorise no annotation, freeze, evaluation run, registry operation, model
+selection or production use.
+**P5 file:** [`centi_v1_en_independent_01_p5_preregistration.json`](centi_v1_en_independent_01_p5_preregistration.json),
+9,953 bytes, UTF-8, LF line endings, SHA-256 `abacfe5e6afa9a6cc1dc2b5a189bf75740ca725c92ba78a9011d496d22a478a7`.
+**Decisions applied:** [P5 readiness decisions](v1_en_p5_readiness_decisions.md);
+[W5 statistic decision](v1_en_w5_statistic_decision.md); [P12 scoring route decisions](v1_en_p12_scoring_route_decisions.md)
+with its addenda (4a companion, B2, M1, P13 review); [O4 split](xlmr_tv_v1_en_01_o4_split.md);
+[code-version limitation](xlmr_tv_v1_en_01_code_version_limitation.md); owner decisions B3 and B4 of 2026-11-24
+(recorded in the P5 row of `docs/evaluation/v1_en_fresh_independent_evaluation_protocol.md` at `dd264af`).
+
+> Permission disclosure: "permission not obtained; used under the project owner's accepted risk for non-commercial education."
+
+The JSON file holds only the strict fields that `scripts/preregistered_route.py` (`validate_p5`) accepts. This record
+holds the supporting text that the JSON schema cannot carry. If the two disagree, the JSON file is what the scoring
+route checks.
+
+## 1. Pinned values
+
+| P5 field | Value | Source |
+|---|---|---|
+| `format` | `centi-preregistration/1` | route `FORMAT` |
+| `created` | `2026-11-27` | after the O4(a) record of 2026-11-27 and after the code commits (readiness §5 step 5; O4 split §2). Proposed; the owner dates P5 (§9) |
+| `set_id` | `centi_v1_en_independent_01` | owner decision B3 (2026-11-24) |
+| `candidate.model_dir` | `artifacts/evaluations/xlmr_tv_v1_en_01/model` | XLM-R epoch 8 |
+| `candidate.safetensors_sha256` | `88c61b5e9e5c2d6bf0313f2da521a19411213f1e0051f200242b52ed5ac6a990` | attestation §1 |
+| `candidate.metadata_sha256` | `8f8ac8cf7abe614dd2aa542a47ee6ffd1b4846f8c489c7cf4727515c107b694c` | owner decision M1; attestation §1 |
+| `run_record` | `artifacts/evaluations/xlmr_tv_v1_en_01/run_record_companion.json`, `b2998476a8be8e79f63ea5b24d31d102a6bc5a33cc56b590cedf691d2edd465d`, normaliser `normalise_for_duplicates` | [companion record](xlmr_tv_v1_en_01_run_record_companion.md) §4; it names the original `run_record.json` `6672dcec…2a7b` |
+| `code_manifest.commit` | `dd264af05288ef6396601b7391a8208ec4f85f1b` | owner instruction of 2026-11-27 (§3) |
+| `code_manifest.files` | 56 `.py` files under `backend/app/` and `scripts/` | readiness Q1 |
+| `libraries` | torch `2.15.0+cpu`, transformers `5.23.0`, scikit-learn `1.9.1`, numpy `2.5.5`, pandas `3.1.1` | P12 decision 6 (§4) |
+| `rules` W1–W3 | accuracy ≥ 0.9; every class recall ≥ 0.85; mixed recall ≥ 0.85; mixed precision ≥ 0.8 | readiness §1 |
+| `rules.W5_limits` | p95 ≤ 500 ms; 1,000-comment batch ≤ 300 s; load ≤ 60 s; peak memory ≤ 2.5e9 bytes; model files ≤ 1.5e9 bytes | readiness §1 |
+| `rules.w5_statistic` | `worst` | W5 statistic decision 1 |
+| `w5_benchmark` | `artifacts/benchmarks/w5_xlmr_tv_v1_en_01_controlled_e08e914.json`, `a149892bab46eb5e28507d5cf3ad8a0305c7881be432096b1783060dbc73e591` | owner decision 1 of 2026-11-27 (§5) |
+| `calibrator`, `threshold`, `supplementary_set` | `none` | readiness §1 |
+
+Results are reported as "balanced-set accuracy" (readiness O2). Confidence is shown as an "uncalibrated model score".
+
+## 2. Owner decisions of 2026-11-27
+
+1. The controlled W5 result is the pinned W5 evidence. The original pass and the failed rerun are kept and disclosed
+   (§5).
+2. P5 is a strict JSON file with this separate, dated Markdown companion record for supporting text.
+3. The three modified evaluation documents (`v1_en_annotation_guide.md`, `v1_en_dataset_readiness_checklist.md`,
+   `v1_en_fresh_independent_evaluation_protocol.md`) and the sentence-type sidecar CSV
+   (`docs/evaluation/templates/fresh_v1_en_400_sentence_type_sidecar_v1.csv`) are excluded from this P5 cycle. They
+   stay untouched and uncommitted. P5 pins none of them, and none of them is a `.py` file in the code manifest.
+4. The code manifest pins commit `dd264af`.
+
+## 3. Code manifest
+
+- **How it was produced:** `.venv/Scripts/python.exe -B scripts/preregistered_route.py draft`, which only prints. Its
+  `code_manifest` section was copied into P5 unchanged: the SHA-256 of the raw bytes of every `.py` file under
+  `backend/app/` and `scripts/`, sorted by path, and `git rev-parse HEAD`.
+- **Commit `dd264af` and `e08e914`:** `dd264af` (parent `e08e914`) adds only two Markdown evidence records. No `.py`
+  file differs between the two commits, so the 56 pinned hashes are the same at both. The W5 reruns and the O4(a)
+  check ran against `e08e914`; they apply to `dd264af` unchanged.
+- **Checks on 2026-11-27, after writing P5:** all 56 files are tracked, with no untracked or modified `.py` file under
+  either folder, and each file on disk equals its Git blob. `check_code` passed against the P5 file. It checks the
+  hashes, that the commit is an ancestor of HEAD (B2), that `git status` shows no pinned file, and the library versions.
+- Hashes of the files the O4(a) check runs: `scripts/classify_csv.py` `781b90a6…3692`, `backend/app/models/loader.py`
+  `80da4b5d…2731`, `backend/app/models/xlm_roberta.py` `13f96eb4…056a`. These match the
+  [O4(a) record](xlmr_tv_v1_en_01_o4a_readiness_20261127_record.md) §3.
+
+## 4. Library versions
+
+These came from the same `draft` output, which reads installed package metadata (`importlib.metadata`). They agree with
+the `.venv` dist-info folder names. The torch and transformers versions match the O4(a) output of 2026-11-27. The
+route refuses to run if any installed version differs. A change needs a recorded owner decision and a new P5 file.
+
+## 5. W5 evidence, all three runs disclosed
+
+| # | Result | SHA-256 | Code | Worst of three |
+|---|---|---|---|---|
+| 1 | `w5_xlmr_tv_v1_en_01.json` (original) | `bd2dea48…68a2` | before `846b2eb` | all five pass |
+| 2 | `w5_xlmr_tv_v1_en_01_20261126_e08e914.json` | `5bf80ad8…93e9b` | `e08e914` | three timing measures fail |
+| 3 | `w5_xlmr_tv_v1_en_01_controlled_e08e914.json` (**pinned**) | `a149892b…e591` | `e08e914` | all five pass |
+
+All three files are in `artifacts/benchmarks/`. Pinned result 3, worst of three: p95 265.4 ms, batch 182.1 s, load
+28.3 s, peak memory 2,063,077,376 bytes, model files 1,129,315,766 bytes. Checked on 2026-11-27:
+- format `centi-w5-benchmark/1`, 3 runs;
+- `weights_sha256` equals the candidate hash in every run and in the model section;
+- the limits equal the approved limits;
+- CPU `Intel(R) Core(TM) i3-1005G1`;
+- CPU only, and CUDA unavailable in every run.
+
+Pinning result 3 is not a choice of only a favourable result. Result 2 failed under the conditions recorded in the
+[W5 reruns record](v1_en_w5_benchmark_reruns_e08e914_record.md): battery power, power-efficiency mode and competing CPU
+load. That cause is a hypothesis, not proven. Every report of this evaluation discloses all three results. The route
+checks the CPU model only. The owner confirms that result 3 came from the project's i3-1005G1 test machine (W5
+statistic decision §2).
+
+## 6. O4(a) citation
+
+P5 cites the O4(a) research-readiness check of 2026-11-27 against `e08e914`:
+[`xlmr_tv_v1_en_01_o4a_readiness_20261127_record.md`](xlmr_tv_v1_en_01_o4a_readiness_20261127_record.md), committed in
+`dd264af`. Result: PASS, `research_only`, `production: false`. P5 is dated no earlier than that record (O4 split §2).
+**O4(b) is NOT MET.** The candidate is **RESEARCH-ONLY — NOT APPROVED FOR PRODUCTION**, and nothing in P5 changes
+that.
+
+## 7. Accepted limitations carried into P5
+
+- **Training-time code** is unverified. The manifest pins the scoring code only (code-version limitation §2.5).
+- **Pin scope:** `backend/__init__.py` and root-level Python files are outside the pin. Later commits to unpinned files
+  pass the B2 check (P13 owner review).
+- **Check-then-load race:** accepted for this version (P12 addendum 2026-11-26).
+- **Route tests** are synthetic only (P13 owner review).
+- **P13 accepted gaps:** for example, `truncates()` has not been checked with the real tokenizer (P13 close record §3).
+- **O4(a) record:** no archived evidence folder, and no network monitoring (O4(a) record §8).
+- **Pretraining cutoff:** 31 December 2018 is an operational boundary, not a proven cutoff (readiness §4).
+- **Line endings:** `.gitattributes` fixes line endings for `*.py` only. With `core.autocrlf=true`, a later checkout of
+  this JSON file could rewrite it with CRLF, which would change its SHA-256. The route hashes the bytes on disk, so the
+  file must keep the exact bytes hashed above.
+
+## 8. Not done by this cycle
+
+- The P5 status row in `v1_en_fresh_independent_evaluation_protocol.md` and checklist item 13 are not updated, because
+  both files are excluded (§2.3). This record and the P5 file are the P5 status until the owner decides otherwise.
+- Nothing is staged, committed or pushed. No set exists, and nothing has been frozen or evaluated.
+- The frozen set's manifest must later record this P5 file's SHA-256. Any edit to the P5 file before then changes that
+  hash and requires this record to be updated.
+
+## 9. Owner approval
+
+Not yet given. To be recorded here by the owner's instruction: the P5 date, confirmation of the test machine (§5), and
+approval of the pinned values in §1.
