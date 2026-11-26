@@ -61,7 +61,7 @@ This record does not run either check. They are run only when the owner authoris
   is blocked. So no route to meet O4(b) for epoch 8 exists today. A retrained model would be a new candidate with a
   new hash, needing its own decisions (evidence-basis decision §6) and a new independent evaluation set (proposals §3).
 - Meeting O4(b) is not a production decision either. `production: true` only means the provenance check passed;
-  choosing the production model is a separate owner decision (CLAUDE.md §5).
+  choosing the production model is a separate owner decision.
 
 ## 4. Relation to earlier decisions
 
@@ -96,3 +96,7 @@ Exact pre-change copies are kept in `artifacts/backups/o4_split_20261123/` (loca
 - [Evaluation protocol](../evaluation/v1_en_fresh_independent_evaluation_protocol.md): header, §6 (candidate bullet)
   and §11 (P5 row).
 - [Readiness checklist](../evaluation/v1_en_dataset_readiness_checklist.md): item 13.
+
+---
+
+*Publication note:* in this published copy, references to the project's internal development instructions, which are not included in this publication, have been reworded, and some citations of them removed. These edits do not change any decision, date, status or authority recorded here. Where this record says that a record or section is kept unedited or unchanged, it refers to the project's internal records, not to these publication edits.

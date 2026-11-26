@@ -4,7 +4,7 @@
 - This is the draft of the Phase 2 step-1 owner attestation ([consumed_registry.md](consumed_registry.md), "Phase 2", step 1; [consumed_registry_inventory_decisions.md](consumed_registry_inventory_decisions.md) §5 and §6). Under §6 of the decisions record it is also the "owner scope attestation" listed in §5 step 2 of [v1_en_p5_readiness_decisions.md](v1_en_p5_readiness_decisions.md).
 - It does not authorise, and is not, any later Phase 2 step: the hash check (step 2), the build (step 3), pinning or activation. It does not edit `PINS`, which is empty, so every guarded operation still refuses. It does not authorise Stage 4, P5 or any evaluation, including of XPS412.
 - Prepared by an AI coding assistant from the three records named in section 2, at the owner's instruction. It is not a signature. In preparing the 2026-11-24 draft, no dataset, review-text file, worksheet or record-level content was opened, and no hash, row count or total was recomputed. Two later read-only checks on 2026-11-25 are recorded where they were used: the G-13 comparison of the `dataset_review_22.json` manifest hash and of manifest entries against recorded paths and SHA-256 values (section 6, G-13), and, under decision 15, the reading of one manifest path string and a metadata-only directory check. Neither check opened a dataset, review-text file, worksheet or record-level content.
-- *owner_accepted_risk:* "permission not obtained; used under the project owner's accepted risk for non-commercial education. The data, and models trained on it, must not be redistributed." This applies to project data collected so far (decisions record §8; CLAUDE.md §10). Listing a file here is not permission, licensing or a statement that its data is permitted.
+- *owner_accepted_risk:* "permission not obtained; used under the project owner's accepted risk for non-commercial education. The data, and models trained on it, must not be redistributed." This applies to project data collected so far (decisions record §8). Listing a file here is not permission, licensing or a statement that its data is permitted.
 
 ## 1. Purpose
 
@@ -168,3 +168,7 @@ Inventory §9 is cited as context, not adopted (section 2). The completeness sta
 | Date | 2026-11-25 |
 
 Signing this attestation does not approve Phase 2 readiness and does not authorise step 2, the build, pinning, activation, Stage 4, P5 or any evaluation. Each needs its own separate authorisation.
+
+---
+
+*Publication note:* in this published copy, references to the project's internal development instructions, which are not included in this publication, have been reworded or their citations removed, the owner's name has been replaced with "Owner", and a local folder path has been made generic. These edits do not change any decision, date, status or authority recorded here.

@@ -623,5 +623,5 @@ It writes `evaluation.json` and `predictions.csv` (`comment_id,predicted`, no te
 - The XLM-R path is tested only with a tiny randomly initialised model on synthetic records. A real-size fine-tune has not been run through it, because there is no frozen set.
 - Leakage checks find identical IDs and normalised text, not paraphrases.
 - `evaluate` does not retrain the model to prove the training run reproduces. It verifies the saved model file by hash.
-- One evaluation does not select a production model (section 5 of `CLAUDE.md`). Overall metrics say nothing about the mixed breakdown.
+- One evaluation does not select a production model: choosing it is a separate owner decision, never based on accuracy alone. Overall metrics say nothing about the mixed breakdown.
 - `train_baseline.py` is a blocked earlier development tool that is not connected to the frozen set. `evaluate_baseline.py` is retired and refuses to run.

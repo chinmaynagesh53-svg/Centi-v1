@@ -37,5 +37,9 @@ deferred to the multilingual release; no claim is made for them.
 - Per-class floors (e.g. minimum recall for `positive` and `mixed`).
 - Probability calibration requirements, if confidences are shown to users.
 - Latency, memory and model-size limits for serving.
-- Mixed-breakdown acceptance criteria (CLAUDE.md §3 and §5; evaluated separately from the four-class model).
+- Mixed-breakdown acceptance criteria (evaluated separately from the four-class model).
 - How a fresh independent evaluation set will be created and how often it may be used.
+
+---
+
+*Publication note:* in this published copy, references to the project's internal development instructions, which are not included in this publication, have been reworded, and some citations of them removed. These edits do not change any decision, date, status or authority recorded here. Where this record says that a record or section is kept unedited or unchanged, it refers to the project's internal records, not to these publication edits.

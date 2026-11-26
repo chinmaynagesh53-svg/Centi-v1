@@ -62,7 +62,7 @@ A local web interface (upload a CSV, view results, download the classified CSV) 
 .venv\Scripts\python.exe scripts\serve_app.py --model-type xlmr --model-dir backend\trained_models\xlmr_v1
 ```
 
-`backend\trained_models\xlmr_v1` is a placeholder: no model is installed yet (see Project Status), so replace it with the folder of an installed model. Then open http://127.0.0.1:8000. See [docs/app_user_guide.md](docs/app_user_guide.md).
+`backend\trained_models\xlmr_v1` is a placeholder: no model is installed yet (see Project Status), so replace it with the folder of an installed model. Then open http://127.0.0.1:8000. See [docs/app_user_guide.md](docs/app_user_guide.md). For first-time setup, including creating the `.venv` Python environment and installing the machine-learning packages, see "ML environment setup" in [docs/backend.md](docs/backend.md).
 
 ## Project Status
 
@@ -73,8 +73,12 @@ In development. **No production model is installed or selected**: `backend/train
 - The mixed-sentiment breakdown extractor is not built (the app reports the breakdown as unavailable), and Supabase is not connected. Both are out of scope for now.
 - The web application is localhost-only, with no login and no database.
 - The registry guard and builder are implemented and pass synthetic tests. Registry v1 was built and verified by the owner, then pinned and activated on owner authorization (2026-11-25). Training stays blocked.
-- Every classification output (API responses, the page, the classified CSV's `data_use_notice` column and the command-line summary) carries the data-use notice: for project data collected so far, permission was not obtained; it is used under the project owner's accepted risk for non-commercial education. Do not redistribute the data or models trained on it.
+- Every classification output (API responses, the page, the classified CSV's `data_use_notice` column and the command-line summary) carries the data-use notice, which applies to project data collected so far: "Data use (project data collected so far): permission not obtained; used under the project owner's accepted risk for non-commercial education. Do not redistribute the data or models trained on it."
 
 ## Privacy
 
 Real customer data must not be sent to external model providers. Dataset files, model weights, credentials and local environments are excluded from the Git repository.
+
+## Excluded From This Publication
+
+This repository contains code and documentation only. Dataset and annotation files, trained models, generated reports and logs, local caches and environments, and the project's internal development instructions (`CLAUDE.md`, named in some code comments) are intentionally excluded. Documentation that mentions files under `data/`, `artifacts/`, `logs/` or `backend/trained_models/` describes the project owner's local copy; those files are not available here. Leaving them out does not change the data-use notice above: the data, and models trained on it, must not be redistributed.

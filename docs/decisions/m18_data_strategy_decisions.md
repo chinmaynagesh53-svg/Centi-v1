@@ -93,6 +93,10 @@ it as verified would overstate data quality and could leak unverified labels int
 
 ## What this record does not do
 
-- It does not change `CLAUDE.md`, code, tests, thresholds, datasets, manifests, models or Supabase.
+- It does not change the project's development instructions, code, tests, thresholds, datasets, manifests, models or Supabase.
 - It does not approve any external dataset, licence, pilot or collection activity. Each of those needs
   separate approval.
+
+---
+
+*Publication note:* in this published copy, references to the project's internal development instructions, which are not included in this publication, have been reworded, and some citations of them removed. These edits do not change any decision, date, status or authority recorded here. Where this record says that a record or section is kept unedited or unchanged, it refers to the project's internal records, not to these publication edits.

@@ -11,7 +11,7 @@
   - **PROPOSED — OWNER APPROVAL REQUIRED.** Additional requirements recommended here but not yet approved.
   - **OPEN — OWNER DECISION.** Questions the owner has not decided.
 - **Scope:** the English-only V1 four-class overall classifier (D8). The mixed-sentiment breakdown is a separate
-  capability, evaluated separately (CLAUDE.md §3, §5).
+  capability, evaluated separately.
 - **Data disclosure:** every result below comes from records that are `owner_accepted_risk`: *permission not obtained; used under the project owner's accepted risk for non-commercial education. The data, and models trained on it, must not be redistributed.*
 - **No fresh evaluation set exists.** No model has passed, or been run on, an independent evaluation since the
   protected set was consumed. XLM-R's 0.9152 is a validation result only.
@@ -23,9 +23,9 @@
 
 | Requirement | Source |
 |---|---|
-| Four mutually exclusive labels: positive, negative, neutral, mixed; one label per comment | CLAUDE.md §2 |
-| Mixed breakdown only for overall `mixed`, evaluated separately; never invented text | CLAUDE.md §3, §5 |
-| TF-IDF + LR versus XLM-R comparison on the same data and split; selection never by accuracy alone; one production model | CLAUDE.md §5 |
+| Four mutually exclusive labels: positive, negative, neutral, mixed; one label per comment | Development instructions §2 (not published) |
+| Mixed breakdown only for overall `mixed`, evaluated separately; never invented text | Development instructions §3, §5 (not published) |
+| TF-IDF + LR versus XLM-R comparison on the same data and split; selection never by accuracy alone; one production model | Development instructions §5 (not published) |
 | V1 readiness is English-only; hi/es/ru deferred, no claim made for them | D8 |
 | 200 independently verified records per label; ≥30 per label in validation and test (`MIN_EVAL_PER_LABEL`) | M18 D2, D8 |
 | Single-reviewed records are excluded from verified training and protected evaluation | M18 D7 |
@@ -72,7 +72,7 @@ Meeting the working criteria is not production readiness and not a model selecti
   retrained XLM-R, another epoch, a new calibrator) needs another independent evaluation set.
 - No model is registered or promoted by this document.
 
-Note on CLAUDE.md §5: the two-model comparison (accuracy, per-class metrics, speed, size) is already documented on
+Note on the model-comparison requirement: the two-model comparison (accuracy, per-class metrics, speed, size) is already documented on
 validation (`logs/v1_en_improvement_run_01.md`). The fresh set confirms one pre-registered candidate; it does not
 repeat the comparison.
 
@@ -176,3 +176,7 @@ Record: [v1_en_p5_readiness_decisions.md](v1_en_p5_readiness_decisions.md). In s
 
 It also records Q1–Q5 and the quota-selection safeguards C1, C2 and D1–D4. It authorises no engineering, and P6, P8,
 P9 and P10 remain not authorised.
+
+---
+
+*Publication note:* in this published copy, references to the project's internal development instructions, which are not included in this publication, have been reworded, and some citations of them removed. These edits do not change any decision, date, status or authority recorded here. Where this record says that a record or section is kept unedited or unchanged, it refers to the project's internal records, not to these publication edits.

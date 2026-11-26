@@ -99,8 +99,8 @@ original platform's terms where known, the distributor's licence or terms, and t
 obtained the file. If the terms can't be identified, or the owner's assessment is `inconsistent` or
 `cannot assess`, the source is not eligible. A `cannot assess` source stays ineligible until a revised source
 decision record resolves it. This is a documentation requirement in the source decision record only. It is not a
-record field, a permission status or a tool check, and recording terms is **never** a claim of permission
-(CLAUDE.md §10). The per-record `source_decision_record_id` is a provenance link to that record: no tool reads
+record field, a permission status or a tool check, and recording terms is **never** a claim of permission.
+The per-record `source_decision_record_id` is a provenance link to that record: no tool reads
 terms or an assessment from it, and it is not a permission field or a substitute for one.
 
 **Record-level provenance** (master template v3):

@@ -31,7 +31,7 @@ The original M18 requirements are **retained**, not deleted, for a later multili
 - English, Spanish, Russian and Hindi each need **200** independently verified records (M18 D3).
 - Each sentiment label needs **200** independently verified records (M18 D2).
 - The existing multilingual evaluation and reporting requirements still apply: per-language metrics,
-  pooled and per-language mixed metrics, and "insufficient data" marking (M18 D4–D6, `CLAUDE.md` §4–5).
+  pooled and per-language mixed metrics, and "insufficient data" marking (M18 D4–D6; development instructions §4–5).
 
 **Spanish, Hindi and Russian are deferred from V1 readiness. They are not validated, not ready, and no
 performance claim may be made for them.** Any result reported for them must still be labelled
@@ -68,3 +68,7 @@ Cross-file duplicate checks still cover every input file in every language.
 
 `scripts/eval_set.py preview|freeze --language en` already applies the same English-only filtering. Its
 default with no `--language` is unchanged: all four languages.
+
+---
+
+*Publication note:* in this published copy, references to the project's internal development instructions, which are not included in this publication, have been reworded, and some citations of them removed. These edits do not change any decision, date, status or authority recorded here. Where this record says that a record or section is kept unedited or unchanged, it refers to the project's internal records, not to these publication edits.

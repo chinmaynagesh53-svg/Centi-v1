@@ -61,7 +61,7 @@ source label. They work on blind worksheets: `review_worksheet.py create` (annot
 | `comment_text` | Complete original comment, exactly as written | Never edited, except privacy placeholders from item 6 | from source |
 | `text_sha256` | Hash of the stored text, for the audit trail and reports without text | 64 hex characters | tool |
 | `language` | Language code | `en` only | coordinator |
-| `source_decision_record_id` | The approved source decision record this row comes from | For example `SDR-001`. A provenance link only: no tool reads usage terms or an assessment from it, and it is not a permission field or a substitute for one (CLAUDE.md §10) | coordinator |
+| `source_decision_record_id` | The approved source decision record this row comes from | For example `SDR-001`. A provenance link only: no tool reads usage terms or an assessment from it, and it is not a permission field or a substitute for one | coordinator |
 | `source_platform` | Kind of source | Short category (for example "survey export"); no URL | coordinator |
 | `source_reference` | Where in the source file the comment came from | Source file hash prefix plus row number; **no URL, handle or name** | coordinator |
 | `collection_date` | Post date: when the comment was posted or written (not the annotation date) | `YYYY-MM-DD` or `unknown`; never estimated. The annotation check accepts `unknown` only after P9 | from source |

@@ -70,7 +70,7 @@ process stays blocked by the prerequisites in protocol §11.
     - the consumed-record registry;
     - the freeze and pre-registration rules.
 
-## Reconciliation with CLAUDE.md §10 and the permission-removal record
+## Reconciliation with §10 of the development instructions and the permission-removal record
 
 [permission_workflow_removal.md](permission_workflow_removal.md) says no permission status, verification, approval or
 eligibility check is a condition of evaluation. Decision 7 creates a **narrow, documented exception** to that, for
@@ -83,14 +83,14 @@ evaluation sources only:
 - It grants nothing and reinterprets no past record as permitted.
 - Training, annotation and export of other project data are unaffected.
 
-CLAUDE.md §10 is amended to state this exception. The permission-removal record and M18 are kept unedited as history.
+Section 10 of the project's development instructions (not included in this publication) is amended to state this exception. The permission-removal record and M18 are kept unedited as history.
 This record supersedes them only on the point above, and only for evaluation sources. M18's "Sources and licences"
 requirement (verify licence and original provenance before a public dataset is used) is kept, and is carried out
 through the source decision record.
 
 ## Documents changed by this decision
 
-- [CLAUDE.md](../../CLAUDE.md) §10: the exception and the extra disclosure line.
+- Section 10 of the project's development instructions (not included in this publication): the exception and the extra disclosure line.
 - [Evaluation protocol](../evaluation/v1_en_fresh_independent_evaluation_protocol.md): §1, §2, §3, §4, §5, §7, §8 and
   §11.
 - [Readiness checklist](../evaluation/v1_en_dataset_readiness_checklist.md): items 1, 2, 4, 8 and 11, new items 15
@@ -144,3 +144,7 @@ Earlier wording is kept in `artifacts/backups/evaluation_sources_revision_202611
 - The previously exposed `fresh_v1_en_400` incident, which is handled separately.
 - The P8 design points listed in the checklist §4 (mapping review columns back to the master file, where
   `collection_method` comes from, and how tools tell schema 2 from schema 3).
+
+---
+
+*Publication note:* in this published copy, references to the project's internal development instructions, which are not included in this publication, have been reworded, and some citations of them removed. These edits do not change any decision, date, status or authority recorded here. Where this record says that a record or section is kept unedited or unchanged, it refers to the project's internal records, not to these publication edits.
