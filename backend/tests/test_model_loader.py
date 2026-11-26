@@ -338,6 +338,12 @@ class EncodeTests(unittest.TestCase):
         self.assertEqual(tok.call_args.kwargs["max_length"], 7)
         self.assertNotEqual(xr.CONFIG["max_length"], 7)
 
+    def test_truncates_counts_tokens_against_checkpoint_max_length(self):
+        tok = mock.Mock(side_effect=lambda text: {"input_ids": [0] * (len(text.split()) + 2)})  # + <s> and </s>
+        model = xr.XlmRoberta(tok, mock.Mock(), {"config": {"max_length": 7}})
+        self.assertFalse(model.truncates("one two three four five"))  # exactly 7 tokens: nothing cut
+        self.assertTrue(model.truncates("one two three four five six"))
+
 
 if __name__ == "__main__":
     unittest.main()

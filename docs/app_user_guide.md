@@ -1,15 +1,15 @@
 # Centi V1 — Using the web application
 
-Centi classifies every comment in a CSV file as **positive**, **negative**, **neutral** or **mixed**. The web application runs on your own computer. Nothing is sent to the internet, and nobody else on your network can open it.
+Centi classifies English comments as **positive**, **negative**, **neutral** or **mixed**, one comment at a time or every comment in a CSV file. The web application runs on your own computer. Nothing is sent to the internet, and nobody else on your network can open it.
 
-> **Current limitation (2026-11-23):** no model is installed or selected (`backend\trained_models\` is empty). Two English candidate models exist, but neither is installed. Centi starts and shows the model status, but classification stays switched off until a model is selected and installed. Until then, the page correctly says **"No model available"**.
+> **Research only (2026-11-26):** no production model is installed or selected (`backend\trained_models\` is empty). The owner has approved running the XLM-RoBERTa candidate `xlmr_tv_v1_en_01` (epoch 8) on this computer for research only. It has no production training record, so it loads only when Centi is started with `--research` (step 3). Every result is then marked **"Research only"**: it is not approved for production, and its accuracy has not been independently evaluated. Without `--research`, the page says **"Model not approved for production"** and classification stays switched off.
 
 ## 1. What you need
 
 - This project folder: `D:\Centi-v1`, with its Python environment (`.venv`).
 - The application packages, installed once (step 2).
 - A modern browser (Edge, Chrome or Firefox).
-- A trained model folder, for example `backend\trained_models\xlmr_v1`, before you can classify.
+- The model folder `artifacts\evaluations\xlmr_tv_v1_en_01\model` (the XLM-RoBERTa epoch 8 candidate, kept on this computer only).
 
 ## 2. Install the application packages (once)
 
@@ -26,15 +26,15 @@ This installs FastAPI, Uvicorn, python-multipart and httpx at fixed versions. It
 
 ```powershell
 Set-Location "D:\Centi-v1"
-.venv\Scripts\python.exe scripts\serve_app.py --model-type xlmr --model-dir backend\trained_models\xlmr_v1
+.venv\Scripts\python.exe scripts\serve_app.py --model-type xlmr --model-dir artifacts\evaluations\xlmr_tv_v1_en_01\model --research
 ```
 
-- `--model-type` is `xlmr` (XLM-RoBERTa) or `tfidf` (TF-IDF baseline). Use the type of the model you were told was selected.
-- `--model-dir` is the folder that holds that model.
+- `--model-type xlmr` says the folder holds an XLM-RoBERTa model (the other choice, `tfidf`, is the TF-IDF baseline).
+- `--model-dir` is the folder that holds the model.
+- `--research` is required for this model, because it has no production training record. It is never switched on by default. Every result is then marked "Research only" and must not be used for production decisions.
 - Optional: `--port 8001` if port 8000 is already in use.
-- `--research` is **only** for testing a model that is not approved for production. Every result is then marked "Research only". Do not use it for real work.
 
-When you see `Centi is running at http://127.0.0.1:8000`, leave the window open.
+Loading the model takes a little while and needs memory. When you see `Centi is running at http://127.0.0.1:8000`, leave the window open. Centi listens only on `127.0.0.1` (this computer); there is no option to open it to other computers.
 
 ## 4. Open Centi
 
@@ -54,23 +54,36 @@ The box at the top always shows the model status:
 
 The line under the status explains why in plain English. The bottom of the page shows which model is loaded: its type, the start of its file fingerprint (hash), the training date when known, and a note that "ready" means the checks passed, not that someone selected the model.
 
-"Model ready" means the files and training record passed their checks. It is not, on its own, a decision that this model is the right one for production.
+"Model ready" means the files and training record passed their checks. It is not, on its own, a decision that this model is the right one for production. With the research model and `--research`, expect **Research only** (orange).
 
-## 6. Upload and classify a CSV
+## 6. Classify one comment
+
+1. Type or paste an English comment into the **Comment** box. The counter under it shows how many characters you have used, out of **5,000**. Over the limit, the counter turns red and says how many to remove.
+2. Click **Classify comment**. The button is greyed out while there is no usable model, while the box is empty or over the limit, and while another classification is running.
+3. The result shows:
+   - an orange **Research only** banner when the model is not approved for production;
+   - the **sentiment** and its **confidence** (the model's probability for that label, as a percentage);
+   - the probability of **each of the four labels** (positive, negative, neutral, mixed);
+   - a **Long comment** warning when the model read only the beginning of the comment (the XLM-RoBERTa model reads the first 128 tokens). The rest of the comment did not affect the result. No warning appears when the whole comment was read;
+   - the data-use notice from the server.
+
+The comment is not stored. Centi does one classification at a time, so a comment waits for a running CSV file and the other way round.
+
+## 7. Upload and classify a CSV
 
 Your file must:
-- be a `.csv` file of at most 50 MB, saved as **CSV UTF-8** (in Excel: *Save As → CSV UTF-8*);
+- be a `.csv` file of at most 50 MB and at most **5,000 records**, saved as **CSV UTF-8** (in Excel: *Save As → CSV UTF-8*);
 - have a column with the comment text (named `text`, or type its name in the box);
-- have a `language` column containing `en`, `hi`, `es` or `ru`;
+- have a `language` column containing `en`. Centi V1 accepts **English only**: rows with any other value are kept in the results and marked `unsupported language`, but are not classified. Centi trusts the value you give and does not check the text itself (see section 13);
 - optionally have a `comment_id` column. Without one, Centi numbers the rows `row_2`, `row_3`, …;
 - not already contain Centi's result columns (`overall_sentiment`, `confidence`, `breakdown_status`, `sentiment_breakdown`, `breakdown_note`, `processing_error`, `data_use_notice`).
 
 Then:
 1. Click **Choose file** and pick the CSV.
 2. Check the text column name.
-3. Click **Classify**. The page shows "Classifying… One file at a time." Large files can take several minutes on this computer; keep the page open.
+3. Click **Classify**. The page shows "Classifying… One file at a time." Large files can take a long time: a full 5,000-record file is estimated at roughly 18 minutes on this computer (an estimate, not a measured run). Nothing else, neither a comment nor another file, can be classified until it finishes. Keep the page open. If you need results sooner, split the file into smaller files.
 
-## 7. Understand the results
+## 8. Understand the results
 
 - **Summary:** total records, how many were classified, how many could not be (invalid or failed), and the count of each sentiment, with a coloured bar showing the split.
 - **Table:** 50 rows per page. Use **Previous / Next**, the **Sentiment** filter, or **Errors only**.
@@ -79,37 +92,42 @@ Then:
 - **Data-use notice:** shown under the results and at the bottom of the page. It says how the data behind the models may be used; keep it with any results you share.
 - **Mixed comments:** Centi should eventually show the positive and negative parts of a mixed comment. That part is not built yet, so mixed comments show **"Breakdown not available yet."**
 
-## 8. Download the results
+## 9. Download the results
 
 Click **Download classified CSV**. The file has all your original columns, unchanged and in the same order, followed by Centi's result columns. The last column, `data_use_notice`, repeats the data-use notice on every row. It opens correctly in Excel, including Hindi and Russian text.
 
-## 9. Results are kept for 24 hours
+## 10. Results are kept for 24 hours
 
 Centi keeps each result on this computer, in `artifacts\app_jobs\`, for **24 hours** after you classified it, so you can page through it and download it. After that, the result disappears and the page says it is no longer available; classify the file again if needed. Your uploaded file itself is deleted as soon as classification finishes. Only the classified output is kept for the 24 hours.
 
-## 10. Common messages
+## 11. Common messages
 
 | Message | What to do |
 |---|---|
-| Classification is switched off because no usable model is loaded | See the model status box. A model must be installed (or the right `--model-dir` given). |
+| Classification is switched off because no usable model is loaded | See the model status box. Check the `--model-dir` folder, and that `--research` was given for the research model (step 3). |
 | Only .csv files are accepted | Save the file as CSV UTF-8 and try again. |
 | The file is larger than 50 MB | Split it into smaller files. |
+| The file has … records; the limit is 5,000 | Split it into files of at most 5,000 records. Nothing was classified. |
 | The file could not be read: … | The rest of the message says why: empty file, not UTF-8, a missing `language` or text column, a repeated column name, or result columns already present. Fix the file and try again. |
-| Another file is being classified | Centi does one file at a time. Wait, then try again. |
+| Another classification is running | Centi does one classification (a comment or a file) at a time. Wait, then try again. |
+| Enter a comment to classify | The comment box is empty or only spaces. |
+| The comment is longer than 5,000 characters | Shorten it, or put long comments in a CSV file. |
+| The model could not classify this comment | Nothing was saved. Try again; if it repeats, report it. |
 | Classification could not produce a verified output | Something went wrong while checking the result. Nothing was saved. Try again; if it repeats, report it. |
 | These results are no longer available | More than 24 hours have passed, or the server was cleaned up. Classify the file again. |
 | Cannot reach the Centi server | The PowerShell window was closed or the server stopped. Start it again (step 3). |
 
-## 11. Stop Centi
+## 12. Stop Centi
 
 Click the PowerShell window running Centi and press **Ctrl+C**. Closing the window also stops it.
 
-## 12. Current limitations
+## 13. Current limitations
 
-- **No production model installed or selected.** Real classification is not available until a model is selected and installed. The TF-IDF candidate passes the loader's checks but is below the 0.90 accuracy target; the XLM-RoBERTa candidate is research only.
+- **Research only. No production model is installed or selected.** The XLM-RoBERTa candidate (epoch 8) runs only with `--research`, and every result is marked as research. Its validation accuracy is not an independent estimate. The TF-IDF candidate passes the loader's checks but is below the 0.90 accuracy target.
 - **Mixed breakdown** is not built yet ("Breakdown not available yet."). Out of scope for now.
 - **No Supabase connection.** Out of scope for now.
-- **One file at a time**, at most 50 MB. Large files on this computer may be slow.
+- **One classification at a time** (a comment or a file). Files: at most 50 MB and 5,000 records. Comments: at most 5,000 characters, and the model reads only the first 128 tokens. A full 5,000-record file is estimated at roughly 18 minutes on this computer (an estimate, not a measured run), and nothing else can be classified meanwhile.
+- **English only; the declared language is trusted.** In a CSV file, only rows whose `language` column says `en` are classified; rows declared with any other language are kept and marked `unsupported language`. Centi V1 does not detect language automatically: a row marked `en` is classified even if its text is in another language or mixes languages. A typed comment is not language-checked either, so enter English only. Automatic language detection may be considered in a future version.
 - **No login.** Anyone who can use this Windows account on this computer can open Centi. It cannot be reached from other computers.
 - **No database.** Results live only in `artifacts\app_jobs\` for 24 hours.
 - Comments starting with `=`, `+`, `-` or `@` are exported exactly as written; Excel may treat them as formulas.

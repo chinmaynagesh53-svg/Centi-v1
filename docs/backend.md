@@ -152,11 +152,21 @@ Logs never contain comment text, comment IDs, exception messages or file content
 
 ## Web application (local API)
 
-`scripts/serve_app.py` starts a FastAPI app with uvicorn on **`127.0.0.1` only** (there is no option for other addresses). It reuses `load_model`, `process_csv`, `ingest_csv` (through `process_csv`), `log_event` and `OUTPUT_COLUMNS` unchanged; it adds no validation or classification logic of its own.
+`scripts/serve_app.py` starts a FastAPI app with uvicorn on **`127.0.0.1` only** (there is no option for other addresses). It reuses `load_model`, `process_csv`, `ingest_csv` (through `process_csv`), `log_event` and `OUTPUT_COLUMNS` unchanged. It adds only three app-level input rules, all approved for the local research-only V1 app:
+
+- **English only.** Around its own `ingest_csv`/`process_csv` calls the app narrows `ingestion.ACCEPTED_LANGUAGES` (a context variable) to `("en",)`. Rows in any other language keep the existing row-level `processing_error` `unsupported language`; they are kept in the output, never dropped or classified. `classify_csv.py`, the dataset validator and every training or evaluation script keep all four supported languages. The declared `language` value is trusted (owner decision, Option 2): V1 does no automatic language detection, `/api/classify-text` does no language check, and a mixed-language comment declared as `en` may be processed. Automatic language detection may be considered in a future version.
+- **At most 5,000 records per CSV** (`MAX_ROWS`). The app counts records with `ingest_csv` before `process_csv` starts, so an over-limit file is refused before any inference. Classification stays synchronous: the request returns only when the whole file is done. Roughly 18 minutes at the limit is an estimate derived from a code comment (about 0.22 s a record on the W5 laptop), not a measured CSV run; batching, text length and the second parse can change the actual time.
+- **Single comments** (`POST /api/classify-text`) of at most 5,000 characters (`MAX_TEXT_CHARS`, counted as Unicode code points), classified with the same loaded model.
 
 ```text
 .venv\Scripts\python.exe -m pip install -r requirements-app.txt
 .venv\Scripts\python.exe scripts\serve_app.py --model-type xlmr --model-dir backend\trained_models\xlmr_v1 [--research] [--port 8000]
+```
+
+The approved research-only setup serves the XLM-R epoch 8 candidate from its evaluation folder. It has no production provenance, so `--research` is required:
+
+```text
+.venv\Scripts\python.exe scripts\serve_app.py --model-type xlmr --model-dir artifacts\evaluations\xlmr_tv_v1_en_01\model --research
 ```
 
 **Model.** Loaded once at startup with `load_model`. `/api/model` returns the same record `check_model()` would (`status`, `reason`, `message`, `production`, `model`), built from that single load, plus `data_use_notice`. The app starts whatever the status. Classification is allowed only when the status is `ready`, or `research_only` when the owner started the server with `--research`; every research result says `"production": false`. There is no fallback model, no download and no switching per upload.
@@ -168,6 +178,7 @@ Logs never contain comment text, comment IDs, exception messages or file content
 | `GET /api/health` | — | `{"status": "ok"}`: the HTTP app is running. Says nothing about the model. |
 | `GET /api/model` | — | The `check_model()` record above, plus `data_use_notice`. |
 | `POST /api/classify` | multipart: `file` (required `.csv`), `text_column` (optional, default `text`) | `job_id`, `summary` (exactly the `process_csv` summary: `rows`, `classified`, `invalid`, `overall_sentiment`, `breakdown_status`, `processing_error` counts), `model` (identity), `production`, `expires_utc`, `warning` (set when no record was classified, else `null`), `data_use_notice` |
+| `POST /api/classify-text` | JSON `{"text": "<comment>"}`: a string, not blank, at most 5,000 characters | `label` (one of the four), `confidence`, `probabilities` (all four labels, in the order positive, negative, neutral, mixed), `truncated` (`true` when the model read only the first `max_tokens` tokens; `null` for a model without a tokenizer, such as TF-IDF), `max_tokens` (the checkpoint's `max_length`, 128 for XLM-R; `null` otherwise), `status` (`ready` or `research_only`), `production`, `model` (identity, including `research_note` when loaded with `--research`), `data_use_notice`. Nothing is stored. |
 | `GET /api/jobs/{job_id}` | — | `summary`, `text_column`, `model` (type, name, weights hash), `production`, `expires_utc`, `data_use_notice` |
 | `GET /api/jobs/{job_id}/rows` | `offset` (≥ 0, default 0), `limit` (1–200, default 50), `sentiment` (one of the four labels, optional), `errors_only` (`true`/`false`) | `total` (after filtering), `offset`, `limit`, `text_column`, `rows`: `row_number`, `comment_id`, `text`, `language` and the six output columns. Invalid rows are always included unless filtered by `sentiment`. `data_use_notice` once per page (not per row). |
 | `GET /api/jobs/{job_id}/download` | — | The pipeline's verified output CSV, byte for byte (UTF-8 with BOM) |
@@ -176,22 +187,26 @@ Logs never contain comment text, comment IDs, exception messages or file content
 |---|---|---|
 | 503 | `model_unavailable` | No usable model; the body also has the model `status` and `reason` |
 | 415 | `not_csv` | The file name does not end in `.csv` |
-| 413 | `too_large` | Over 50 MB (`MAX_FILE_BYTES`), by `Content-Length` or while copying |
+| 413 | `too_large` | The CSV file is over 50 MB (`MAX_FILE_BYTES`), checked exactly while copying. Separately, a coarse `Content-Length` check at about 51 MB (50 MB plus 1 MB for the multipart wrapper) applies to every POST, including `classify-text`, and answers with the same file-oriented `too_large` message |
+| 413 | `too_many_rows` | CSV has more than 5,000 records; the body also has `max_rows`. Checked before any inference; the job folder is deleted |
 | 400 | `ingestion_error` | Any whole-file error from `ingest_csv` (empty, not UTF-8, malformed, repeated or missing columns, output-column clash, no records) |
-| 400 | `invalid_request` | Bad or missing parameter (names only, never values) |
-| 409 | `busy` | Another classification is running |
+| 400 | `invalid_request` | Bad or missing parameter (names only, never values); for `classify-text` also a body that is not JSON, not an object, or whose `text` is missing or not a string |
+| 400 | `empty_text` | `classify-text`: `text` is empty or only whitespace |
+| 413 | `text_too_long` | `classify-text`: more than 5,000 characters; the body also has `max_chars` |
+| 409 | `busy` | Another classification is running (CSV and single comments share one lock) |
 | 500 | `output_failed` | The model broke its contract, the output failed reconciliation, or a disk error. The job folder is deleted: no unverified output is kept |
+| 500 | `prediction_failed` | `classify-text`: the model raised an error or broke its contract (for example, not exactly one prediction, or a label missing from `probabilities`). Nothing is stored; the message names the error type only |
 | 404 | `job_not_found` | Unknown, malformed or expired job ID |
 | 403 | `forbidden_origin` | A POST from another site's page |
 | 500 | `internal_error` | Anything unexpected (no stack trace is returned) |
 
 **Jobs and retention.** Each classification gets its own folder `artifacts/app_jobs/<job_id>/` (Git-ignored), where `job_id` is 32 random hex characters. Paths are built only from IDs that match exactly that shape, so a request can never reach another folder. The upload is copied in as `input.csv` and **deleted as soon as classification ends**; the folder keeps only `output.csv` (the verified pipeline output) and `job.json` (creation time, summary, text column, model identity). Jobs **expire 24 hours after creation**: from then on every job endpoint answers 404, and the folder is deleted at the next cleanup. Cleanup runs when the app starts and before every classification. It never deletes a job that is being classified, paged or downloaded, never touches folders whose names are not job IDs, and a folder it cannot delete (for example, open in Excel) is logged and retried next time. Uploads over 1 MB are spooled while receiving to `artifacts/app_jobs/.upload_tmp/` (temporary files Windows deletes when closed), not to the user's TEMP folder.
 
-**One job at a time.** A non-blocking lock covers each classification and is released in a `finally` block, so an error can never leave the app locked.
+**One job at a time.** A non-blocking lock covers each classification, CSV or single comment, and is released in a `finally` block, so an error can never leave the app locked. A single comment sent while a CSV is running gets `409 busy`. The truncation check for single comments also runs under the lock, because a tokenizer is not safe to share between threads.
 
-**Local-only boundary.** Bound to `127.0.0.1`; requests whose `Host` is not `127.0.0.1` or `localhost` are refused (protects against DNS-rebinding pages); POSTs carrying another site's `Origin` are refused. Responses carry `Content-Security-Policy: default-src 'self'` and `X-Content-Type-Options: nosniff`. The page loads nothing from the internet and calls only `/api`. It shows the server's `data_use_notice` in a persistent footer and next to the results. There is no login: anyone using this Windows account on this computer can open it. No database or Supabase is used.
+**Local-only boundary.** Bound to `127.0.0.1`; requests whose `Host` is not `127.0.0.1` or `localhost` are refused (protects against DNS-rebinding pages); POSTs carrying another site's `Origin` are refused. Responses carry `Content-Security-Policy: default-src 'self'; object-src 'none'; frame-ancestors 'none'` and `X-Content-Type-Options: nosniff`, with exceptions listed under Limitations. The page loads nothing from the internet and calls only `/api`. It shows the server's `data_use_notice` in a persistent footer and next to the results. There is no login: anyone using this Windows account on this computer can open it. No database or Supabase is used.
 
-**Logs** (logger `centi.model`, JSON lines on stderr) add `app_job_finished` (type, weights hash, `production`, duration, row counts), `app_job_failed` (error code, duration), `app_jobs_cleaned` (removed and failed counts) and `app_error` (exception type). Uvicorn's access log shows request paths, which hold job IDs and filter values only.
+**Logs** (logger `centi.model`, JSON lines on stderr) add `app_job_finished` (type, weights hash, `production`, duration, row counts), `app_job_failed` (error code, duration), `app_text_classified` (type, weights hash, `production`, duration: never the text, its length or its label), `app_text_failed` (exception type), `app_jobs_cleaned` (removed and failed counts) and `app_error` (exception type). Uvicorn's access log shows request paths, which hold job IDs and filter values only.
 
 **Tests.**
 
@@ -599,3 +614,6 @@ None of these has been run on real data or a real model. The scoring route that 
 - Saved models use joblib (pickle). Load them only from trusted local folders. A SHA-256 hash and a scikit-learn version check reject modified or incompatible files.
 - Cells starting with `=`, `+`, `-` or `@` are exported as written (original text is preserved). Spreadsheet programs may treat them as formulas.
 - The whole file is read into memory (50 MB limit).
+- **Web app: `/api/classify-text` has no request-body size cap of its own.** Only the shared `Content-Length` check (about 51 MB) applies; a request without a `Content-Length` header (chunked) is not covered by that early check, and the body is read and parsed before the 5,000-character check. The app listens on `127.0.0.1` only, so only a process or page on this computer could send such a request. Because the application is intended for loopback-only use, the practical concern is excessive memory use from a large request body.
+- **Web app: CSV processing is synchronous and holds the one classification lock.** While a file runs, every other classification request (a single comment or a second file) gets `409 busy`. Roughly 18 minutes for a 5,000-record file is an estimate derived from a code comment, not a measurement. What happens to a running job when the browser stops waiting is not established.
+- **Web app: some error responses lack the security headers.** Confirmed in the code: the guard's early `403 forbidden_origin` and `413 too_large` responses omit `Content-Security-Policy` and `X-Content-Type-Options`. The generic `500 internal_error` also omits them, because Starlette serves that handler outside the app's middleware; this is derived from the framework's design and has not been verified at runtime. These bodies are JSON only.

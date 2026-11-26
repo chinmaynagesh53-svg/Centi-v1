@@ -10,7 +10,7 @@
 <body>
   <header class="top">
     <h1>Centi V1</h1>
-    <p class="subtitle">Four-class sentiment classification of CSV comments. Runs on this computer only.</p>
+    <p class="subtitle">Four-class sentiment classification of English comments, one at a time or from a CSV file. Runs on this computer only.</p>
   </header>
 
   <main>
@@ -21,16 +21,42 @@
     </section>
 
     <section class="card">
+      <h2>Classify one comment</h2>
+      <form id="text-form" novalidate>
+        <div class="field">
+          <label for="text-input">Comment (English only, up to 5,000 characters)</label>
+          <textarea id="text-input" name="text" rows="5" autocomplete="off" aria-describedby="text-counter"></textarea>
+          <p id="text-counter" class="hint">0 / 5,000 characters</p>
+        </div>
+        <button id="text-button" type="submit" disabled>Classify comment</button>
+        <p id="text-message" class="message" role="status" aria-live="polite"></p>
+      </form>
+      <div id="text-result" hidden>
+        <p id="text-research" class="banner warn">Research only: this result comes from a model that is NOT approved for production.</p>
+        <p id="text-truncated" class="banner warn" hidden></p>
+        <p>Sentiment: <strong id="text-label"></strong> · Confidence: <span id="text-confidence"></span></p>
+        <dl class="summary">
+          <div class="positive"><dt>Positive</dt><dd id="prob-positive"></dd></div>
+          <div class="negative"><dt>Negative</dt><dd id="prob-negative"></dd></div>
+          <div class="neutral"><dt>Neutral</dt><dd id="prob-neutral"></dd></div>
+          <div class="mixed"><dt>Mixed</dt><dd id="prob-mixed"></dd></div>
+        </dl>
+        <p class="hint">The model's probability for each label. The comment is not stored.</p>
+        <p id="text-notice" class="notice"></p>
+      </div>
+    </section>
+
+    <section class="card">
       <h2>1. Upload a CSV</h2>
       <form id="upload-form" novalidate>
         <div class="field">
-          <label for="file-input">CSV file (.csv, up to 50 MB)</label>
+          <label for="file-input">CSV file (.csv, up to 50 MB and 5,000 records)</label>
           <input id="file-input" name="file" type="file" accept=".csv,text/csv">
         </div>
         <div class="field">
           <label for="text-column">Column that holds the comment text</label>
           <input id="text-column" name="text_column" type="text" value="text" maxlength="200" autocomplete="off">
-          <p class="hint">The file also needs a <code>language</code> column (en, hi, es or ru). A <code>comment_id</code> column is optional.</p>
+          <p class="hint">The file also needs a <code>language</code> column. Only English rows (<code>en</code>) are classified; other rows are kept and marked <code>unsupported language</code>. A <code>comment_id</code> column is optional.</p>
         </div>
         <button id="classify-button" type="submit" disabled>Classify</button>
         <p id="upload-message" class="message" role="status" aria-live="polite"></p>

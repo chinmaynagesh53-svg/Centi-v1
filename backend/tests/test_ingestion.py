@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from backend.app.services.ingestion import IngestionError, ingest_csv
+from backend.app.services.ingestion import ACCEPTED_LANGUAGES, IngestionError, ingest_csv
 
 ROOT = Path(__file__).resolve().parents[2]
 SMOKE = ROOT / "data" / "samples" / "smoke_test.csv"
@@ -57,6 +57,18 @@ class IngestionTests(unittest.TestCase):
         df = ingest_csv(self.write(HEADER + 'c1,"Très bien.",fr\nc2,"Good.",\nc3,"Good one.",EN\n'))
         self.assertEqual(df["processing_error"].tolist(),
                          ["unsupported language", "missing language", "unsupported language"])
+
+    def test_accepted_languages_default_and_app_narrowing(self):
+        path = self.write(HEADER + 'c1,"Good.",en\nc2,"Bueno.",es\nc3,"Achha.",hi\n')
+        self.assertEqual(ingest_csv(path)["processing_error"].tolist(), ["", "", ""])  # CLI default: unchanged
+        token = ACCEPTED_LANGUAGES.set(("en",))
+        try:
+            df = ingest_csv(path)
+        finally:
+            ACCEPTED_LANGUAGES.reset(token)
+        self.assertEqual(df["processing_error"].tolist(), ["", "unsupported language", "unsupported language"])
+        self.assertEqual(df["text"].tolist(), ["Good.", "Bueno.", "Achha."])  # rows kept, not dropped
+        self.assertEqual(ingest_csv(path)["processing_error"].tolist(), ["", "", ""])  # reset restores default
 
     def test_duplicate_and_missing_ids(self):
         df = ingest_csv(self.write(HEADER + 'c1,"One.",en\nc1,"Two.",en\n,"Three.",en\n'))

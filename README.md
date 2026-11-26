@@ -43,7 +43,7 @@ Both models will be evaluated using the same labelled dataset and held-out test 
 - Spanish
 - Russian
 
-Performance will be evaluated separately across languages.
+Performance will be evaluated separately across languages. **The web application currently supports English only;** Hindi, Spanish and Russian remain in the project scope.
 
 ## Technology Stack
 
@@ -55,18 +55,20 @@ Performance will be evaluated separately across languages.
 
 ## Web Application
 
-A local web interface (upload a CSV, view results, download the classified CSV) runs on this computer only:
+A local web interface (classify one comment, or upload a CSV, view results and download the classified CSV) runs on this computer only. It currently runs the XLM-RoBERTa epoch 8 candidate in research mode:
 
 ```powershell
 .venv\Scripts\python.exe -m pip install -r requirements-app.txt
-.venv\Scripts\python.exe scripts\serve_app.py --model-type xlmr --model-dir backend\trained_models\xlmr_v1
+.venv\Scripts\python.exe scripts\serve_app.py --model-type xlmr --model-dir artifacts\evaluations\xlmr_tv_v1_en_01\model --research
 ```
 
-`backend\trained_models\xlmr_v1` is a placeholder: no model is installed yet (see Project Status), so replace it with the folder of an installed model. Then open http://127.0.0.1:8000. See [docs/app_user_guide.md](docs/app_user_guide.md).
+`--research` is required because this candidate has no production provenance; every result is marked research only (not production). No production model is installed (see Project Status). Then open http://127.0.0.1:8000. See [docs/app_user_guide.md](docs/app_user_guide.md).
+
+The application is English-only: CSV rows whose `language` column is not `en` are kept and marked `unsupported language`, but not classified. The declared language is trusted: Centi V1 does no automatic language detection, single comments are not language-checked, and a mixed-language comment declared as English may be processed. Automatic language detection may be considered in a future version. Limits: one comment up to 5,000 characters; a CSV file up to 50 MB and 5,000 records; one classification at a time.
 
 ## Project Status
 
-In development. **No production model is installed or selected**: `backend/trained_models/` is empty, so the web application starts, reports the model as unavailable and keeps classification switched off.
+In development. **No production model is installed or selected**: `backend/trained_models/` is empty, so without a model folder the web application reports the model as unavailable and keeps classification switched off. Started with `--research` on the XLM-RoBERTa candidate below, it classifies, and every result is marked research only.
 
 - English TF-IDF + Logistic Regression candidate `tfidf_logreg_tv_v1_en_01`: loads as `ready` (valid production provenance), but its validation accuracy of 0.8303 misses the 0.90 validation-accuracy target. Separately, its one protected-test evaluation scored 0.8364; that test set is now consumed. Not installed.
 - English XLM-RoBERTa candidate `xlmr_tv_v1_en_01` (epoch 8): loads only as `research_only` (no production provenance). Its validation accuracy of 0.9152 meets the 0.90 target, but it is optimistic: the same validation set selected epoch 8, so it is not an independent estimate. Not installed.

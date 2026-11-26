@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+from contextvars import ContextVar
 from pathlib import Path
 
 import pandas as pd
@@ -11,6 +12,12 @@ from backend.app.schemas.sentiment import OUTPUT_COLUMNS
 from scripts.validate_dataset import SUPPORTED_LANGUAGES, DatasetReadError, load_dataset
 
 MAX_FILE_BYTES = 50 * 1024 * 1024  # shortcut: whole file is read into memory; stream in chunks if larger uploads are needed
+
+
+# Languages ingest_csv accepts. The web app narrows this to English for V1 around its own calls (app._run);
+# classify_csv.py and every other caller keep all supported languages. A ContextVar, so process_csv is unchanged.
+ACCEPTED_LANGUAGES: ContextVar[tuple[str, ...]] = ContextVar("accepted_languages",
+                                                            default=tuple(SUPPORTED_LANGUAGES))
 
 
 class IngestionError(Exception):
@@ -56,7 +63,7 @@ def ingest_csv(path: Path, text_column: str = "text") -> pd.DataFrame:
         ((ids != "") & ids.duplicated(keep=False), "duplicate comment_id"),  # "c1" and " c1" are the same ID
         (text.str.strip() == "", "empty text"),
         (lang.str.strip() == "", "missing language"),
-        ((lang.str.strip() != "") & ~lang.isin(SUPPORTED_LANGUAGES), "unsupported language"),
+        ((lang.str.strip() != "") & ~lang.isin(ACCEPTED_LANGUAGES.get()), "unsupported language"),
     ]
     df["processing_error"] = [
         "; ".join(message for mask, message in checks if mask.iloc[i]) for i in range(len(df))

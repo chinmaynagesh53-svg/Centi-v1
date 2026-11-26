@@ -1,8 +1,10 @@
 """Centi V1 local web application: a thin HTTP layer over the existing CSV pipeline and model loader.
 
 The model is loaded once, when the app is created. Nothing here classifies, validates rows or writes CSV itself:
-`process_csv` does all of that. This module only stores uploads in per-job folders, enforces one job at a time and
-the 24-hour retention, and turns the pipeline's errors into stable HTTP error codes.
+`process_csv` does all of that (the app only narrows accepted languages to English and caps the record count first).
+Single comments go through the same loaded classifier and are never stored. This module only stores uploads in
+per-job folders, enforces one classification at a time and the 24-hour retention, and turns the pipeline's errors
+into stable HTTP error codes.
 Logs carry counts, codes and hashes only, never comment text or file names.
 """
 
@@ -23,6 +25,7 @@ from fastapi import FastAPI, File, Form, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, StrictStr
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -30,7 +33,7 @@ from backend.app.models.loader import ModelUnavailable, load_model, log_event
 from backend.app.schemas.sentiment import OUTPUT_COLUMNS
 from backend.app.services.annotation import DATA_USE_NOTICE
 from backend.app.services.csv_pipeline import process_csv
-from backend.app.services.ingestion import MAX_FILE_BYTES, IngestionError
+from backend.app.services.ingestion import ACCEPTED_LANGUAGES, MAX_FILE_BYTES, IngestionError, ingest_csv
 
 ROOT = Path(__file__).resolve().parents[3]
 JOBS_DIR = ROOT / "artifacts" / "app_jobs"
@@ -41,6 +44,13 @@ MAX_PAGE = 200
 _JOB_ID = re.compile(r"[0-9a-f]{32}")  # the only accepted shape: no path separators, dots or names can get through
 _JOB_FILE, _OUTPUT, _INPUT = "job.json", "output.csv", "input.csv"
 _UPLOAD_OVERHEAD = 1024 * 1024  # multipart boundaries and the text_column field
+APP_LANGUAGES = ("en",)  # V1 app inputs are English only; other rows get the row-level "unsupported language"
+MAX_ROWS = 5000  # CSV records per upload; classification is synchronous (~0.22 s a record on the W5 laptop)
+MAX_TEXT_CHARS = 5000  # single-text input, in characters (Unicode code points)
+
+
+class TextRequest(BaseModel):
+    text: StrictStr  # a number, list or null is refused, never converted
 
 
 class ApiError(Exception):
@@ -177,11 +187,45 @@ def create_app(model_type: str, model_dir: Path, research: bool = False, jobs_di
     def model():
         return {**model_status, "data_use_notice": DATA_USE_NOTICE}  # the model is trained on project data
 
-    @app.post("/api/classify")
-    def classify(file: UploadFile = File(...), text_column: str = Form("text")):
+    def require_model():
         if classifier is None:
             raise ApiError(503, "model_unavailable", model_status["message"] or "No model is available.",
                            status=model_status["status"], reason=model_status["reason"])
+
+    @app.post("/api/classify-text")
+    def classify_text(body: TextRequest):
+        """One comment, never stored or logged. Shares the CSV lock: one classification at a time."""
+        require_model()
+        text = body.text
+        if not text.strip():
+            raise ApiError(400, "empty_text", "Enter a comment to analyse.")
+        if len(text) > MAX_TEXT_CHARS:
+            raise ApiError(413, "text_too_long", f"The comment is longer than {MAX_TEXT_CHARS:,} characters.",
+                           max_chars=MAX_TEXT_CHARS)
+        if not classify_lock.acquire(blocking=False):
+            raise ApiError(409, "busy", "Another classification is running. Try again when it has finished.")
+        start = time.monotonic()
+        try:
+            [prediction] = classifier.predict([text])
+            probabilities = {label: prediction.probabilities[label] for label in LABELS}  # all four, fixed order
+            truncates = getattr(classifier, "truncates", None)  # XLM-R only; under the lock (tokenizer state)
+            truncated = truncates(text) if truncates else None
+        except Exception as exc:  # noqa: BLE001 - broken model contract; the message never holds the text
+            error = type(exc).__name__
+            log_event("app_text_failed", error_type=error)
+            raise ApiError(500, "prediction_failed",
+                           f"The model could not classify this comment ({error}). Nothing was saved.") from None
+        finally:
+            classify_lock.release()
+        log_event("app_text_classified", model_type=info["model_type"], weights_sha256=info["weights_sha256"],
+                  production=info["production"], duration_seconds=round(time.monotonic() - start, 3))
+        return {"label": prediction.label, "confidence": prediction.confidence, "probabilities": probabilities,
+                "truncated": truncated, "max_tokens": info.get("max_length"), "status": model_status["status"],
+                "production": info["production"], "model": info, "data_use_notice": DATA_USE_NOTICE}
+
+    @app.post("/api/classify")
+    def classify(file: UploadFile = File(...), text_column: str = Form("text")):
+        require_model()
         if not (file.filename or "").lower().endswith(".csv"):
             raise ApiError(415, "not_csv", "Only .csv files are accepted.")
         text_column = text_column.strip() or "text"
@@ -231,7 +275,15 @@ def create_app(model_type: str, model_dir: Path, research: bool = False, jobs_di
                     if size > MAX_FILE_BYTES:
                         raise ApiError(413, "too_large", f"The file is larger than {MAX_FILE_BYTES // 2**20} MB.")
                     out.write(chunk)
-            return process_csv(input_path, job_dir / _OUTPUT, classifier, text_column=text_column)
+            token = ACCEPTED_LANGUAGES.set(APP_LANGUAGES)
+            try:
+                records = len(ingest_csv(input_path, text_column=text_column))  # parsed twice; cheap next to inference
+                if records > MAX_ROWS:
+                    raise ApiError(413, "too_many_rows", f"The file has {records:,} records; the limit is "
+                                   f"{MAX_ROWS:,}. Split it into smaller files.", max_rows=MAX_ROWS)
+                return process_csv(input_path, job_dir / _OUTPUT, classifier, text_column=text_column)
+            finally:
+                ACCEPTED_LANGUAGES.reset(token)
         except IngestionError as exc:  # whole-file problems; messages hold paths and positions, never cell text
             raise ApiError(400, "ingestion_error", str(exc).replace(str(input_path), "the uploaded file")) from None
         except ApiError:

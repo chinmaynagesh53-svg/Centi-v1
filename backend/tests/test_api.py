@@ -24,7 +24,8 @@ from backend.app.schemas.sentiment import OUTPUT_COLUMNS, Prediction
 from backend.app.services.annotation import DATA_USE_NOTICE
 from synthetic_data import training_frame
 
-FRAME = training_frame(1)  # 16 invented rows, 4 per label, 4 languages
+MULTI = training_frame(1)  # 16 invented rows, 4 per label, 4 languages
+FRAME = MULTI.assign(language="en")  # the app accepts English only
 LABEL_OF = dict(zip(FRAME["text"], FRAME["sentiment"]))
 INFO = {"model_type": "tfidf", "model_name": "tfidf_logreg", "model_dir": "stand_in", "weights_sha256": "f" * 64,
         "metadata_sha256": "e" * 64, "training_rows": 16, "production": True,
@@ -46,6 +47,23 @@ class StandIn:
             self.gate.wait(10)
         self.seen.extend(texts)
         return [Prediction(label=LABEL_OF.get(t, "neutral"), confidence=0.75, probabilities={}) for t in texts]
+
+
+PROBS = {"positive": 0.1, "negative": 0.2, "neutral": 0.3, "mixed": 0.4}
+XLMR_INFO = dict(INFO, model_type="xlmr", model_name="xlm_roberta", max_length=128)
+
+
+class FullStandIn(StandIn):
+    """Test-only: every text is 'mixed', with all four probabilities. No tokenizer, like TF-IDF."""
+
+    def predict(self, texts):
+        super().predict(texts)
+        return [Prediction(label="mixed", confidence=0.4, probabilities=PROBS) for _ in texts]
+
+
+class TokenStandIn(FullStandIn):
+    def truncates(self, text):  # stands in for XlmRoberta.truncates
+        return len(text) > 10
 
 
 class ShortClassifier(StandIn):
@@ -287,6 +305,123 @@ class ClassifyTests(ApiTestCase):
         for text in FRAME["text"]:
             self.assertNotIn(text, joined)
         self.assertNotIn("comments.csv", joined)
+
+
+    def test_english_only_rows_other_languages_flagged_not_dropped(self):
+        classifier = StandIn()
+        client = self.make(classifier)
+        body = self.upload(client, csv_bytes(MULTI)).json()
+        english = int((MULTI["language"] == "en").sum())
+        self.assertGreater(len(MULTI), english)
+        summary = body["summary"]
+        self.assertEqual((summary["rows"], summary["classified"], summary["invalid"]),
+                         (len(MULTI), english, len(MULTI) - english))
+        self.assertEqual(summary["processing_error"], {"unsupported language": len(MULTI) - english})
+        self.assertEqual(len(classifier.seen), english)
+        out = pd.read_csv(io.BytesIO(client.get(f"/api/jobs/{body['job_id']}/download").content), dtype=str,
+                          keep_default_na=False, encoding="utf-8-sig")
+        pd.testing.assert_frame_equal(out[list(MULTI.columns)], MULTI)  # original columns and values kept
+
+    def test_row_limit_checked_before_classification(self):
+        classifier = StandIn()
+        client = self.make(classifier)
+        with mock.patch.object(api, "MAX_ROWS", len(FRAME) - 1):
+            body = self.assert_error(self.upload(client), 413, "too_many_rows")
+        self.assertEqual(body["max_rows"], len(FRAME) - 1)
+        self.assertEqual((classifier.seen, self.job_dirs()), ([], []))  # nothing classified, nothing kept
+        with mock.patch.object(api, "MAX_ROWS", len(FRAME)):
+            self.assertEqual(self.upload(client).status_code, 200)  # at the limit; the lock was released
+
+    def test_default_limits(self):
+        self.assertEqual((api.MAX_ROWS, api.MAX_TEXT_CHARS, api.APP_LANGUAGES), (5000, 5000, ("en",)))
+
+
+class ClassifyTextTests(ApiTestCase):
+    def post(self, client, payload=None, **kwargs):
+        return client.post("/api/classify-text", json=payload, **kwargs)
+
+    def test_prediction_with_all_probabilities_and_research_metadata(self):
+        classifier = TokenStandIn()
+        client = self.make(classifier, info=XLMR_INFO, research=True)
+        response = self.post(client, {"text": "Great screen, poor battery"})
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual((body["label"], body["confidence"]), ("mixed", 0.4))
+        self.assertEqual(list(body["probabilities"]), ["positive", "negative", "neutral", "mixed"])
+        self.assertEqual(body["probabilities"], PROBS)
+        self.assertEqual((body["truncated"], body["max_tokens"]), (True, 128))
+        self.assertEqual((body["status"], body["production"], body["model"]["production"]),
+                         ("research_only", False, False))
+        self.assertEqual(body["model"]["weights_sha256"], "f" * 64)
+        self.assertEqual(body["data_use_notice"], DATA_USE_NOTICE)
+        self.assertEqual(classifier.seen, ["Great screen, poor battery"])  # passed unchanged, exactly once
+        self.assertFalse(self.post(client, {"text": "Short"}).json()["truncated"])
+        self.assertEqual(self.job_dirs(), [])  # nothing stored
+
+    def test_truncation_unknown_without_tokenizer(self):
+        body = self.post(self.make(FullStandIn()), {"text": "Fine."}).json()
+        self.assertIsNone(body["truncated"])
+        self.assertEqual(body["status"], "ready")
+
+    def test_invalid_inputs(self):
+        classifier = FullStandIn()
+        client = self.make(classifier)
+        for name, payload in {"missing": {}, "number": {"text": 5}, "null": {"text": None},
+                              "list": {"text": ["a"]}, "not_object": "Fine."}.items():
+            with self.subTest(name):
+                self.assert_error(self.post(client, payload), 400, "invalid_request")
+        self.assert_error(client.post("/api/classify-text", content=b"{not json",
+                                      headers={"Content-Type": "application/json"}), 400, "invalid_request")
+        for blank in ("", "   ", "\n\t"):
+            self.assert_error(self.post(client, {"text": blank}), 400, "empty_text")
+        self.assertEqual(classifier.seen, [])
+
+    def test_character_limit(self):
+        client = self.make(FullStandIn())
+        self.assertEqual(self.post(client, {"text": "a" * api.MAX_TEXT_CHARS}).status_code, 200)
+        body = self.assert_error(self.post(client, {"text": "a" * (api.MAX_TEXT_CHARS + 1)}), 413, "text_too_long")
+        self.assertEqual(body["max_chars"], api.MAX_TEXT_CHARS)
+        self.assertNotIn("aaaa", body["message"])
+
+    def test_unavailable_model(self):
+        client = self.make(error=ModelUnavailable("not_production", "provenance_missing", "explained"))
+        body = self.assert_error(self.post(client, {"text": "Fine."}), 503, "model_unavailable")
+        self.assertEqual((body["status"], body["reason"]), ("not_production", "provenance_missing"))
+
+    def test_busy_while_a_csv_runs_then_released(self):
+        gate, started = threading.Event(), threading.Event()
+        client = self.make(FullStandIn(gate, started))
+        results = {}
+        worker = threading.Thread(target=lambda: results.setdefault("csv", self.upload(client)))
+        worker.start()
+        try:
+            self.assertTrue(started.wait(10))
+            self.assert_error(self.post(client, {"text": "Fine."}), 409, "busy")
+        finally:
+            gate.set()
+            worker.join(10)
+        self.assertEqual(results["csv"].status_code, 200)
+        self.assertEqual(self.post(client, {"text": "Fine."}).status_code, 200)
+
+    def test_broken_model_contract_is_a_safe_500_and_releases_lock(self):
+        client = self.make(StandIn())  # returns no probabilities
+        body = self.assert_error(self.post(client, {"text": "Secret words"}), 500, "prediction_failed")
+        self.assertNotIn("Secret", body["message"])
+        self.assert_error(self.post(client, {"text": "Again"}), 500, "prediction_failed")  # not 409
+
+    def test_cross_site_post_refused(self):
+        client = self.make(FullStandIn())
+        self.assert_error(self.post(client, {"text": "Fine."}, headers={"Origin": "http://evil.example"}),
+                          403, "forbidden_origin")
+
+    def test_text_is_never_logged(self):
+        client = self.make(TokenStandIn())
+        with self.assertLogs("centi.model", level="INFO") as logs:
+            self.post(client, {"text": "Private remark 4711"})
+            self.post(client, {"text": "Private remark 4711" * 300})  # also the too-long error path
+        joined = "\n".join(logs.output)
+        self.assertIn("app_text_classified", joined)
+        self.assertNotIn("Private remark", joined)
 
 
 class JobTests(ApiTestCase):

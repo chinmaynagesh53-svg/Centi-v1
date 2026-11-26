@@ -34,7 +34,8 @@ def js_object_keys(name: str) -> set[str]:
 
 class StaticContractTests(unittest.TestCase):
     def test_every_referenced_element_exists(self):
-        ids = set(re.findall(r'\$\("([\w-]+)"\)', JS)) | {f"sum-{label}" for label in api.LABELS}
+        ids = set(re.findall(r'\$\("([\w-]+)"\)', JS))
+        ids |= {f"{prefix}-{label}" for prefix in ("sum", "prob") for label in api.LABELS}
         html_ids = set(re.findall(r'id="([\w-]+)"', HTML))
         self.assertTrue(ids)
         self.assertEqual(ids - html_ids, set())
@@ -59,12 +60,14 @@ class StaticContractTests(unittest.TestCase):
     def test_only_existing_endpoints_are_called(self):
         routes = set(re.findall(r'@app\.(?:get|post)\("([^"]+)"\)', APP_SRC))
         calls = {'"/api/model"': "/api/model", '"/api/classify"': "/api/classify",
+                 '"/api/classify-text"': "/api/classify-text",
                  '"/rows?"': "/api/jobs/{job_id}/rows", '"/download"': "/api/jobs/{job_id}/download"}
         for snippet, route in calls.items():
             self.assertIn(snippet, JS)
             self.assertIn(route, routes)
         # nothing else under /api is called
-        self.assertEqual(set(re.findall(r'"(/api/[\w/]*)', JS)) - {"/api/model", "/api/classify", "/api/jobs/"}, set())
+        self.assertEqual(set(re.findall(r'"(/api/[\w/-]*)', JS))
+                         - {"/api/model", "/api/classify", "/api/classify-text", "/api/jobs/"}, set())
 
     def test_every_api_error_code_has_a_message(self):
         codes = set(re.findall(r'(?:ApiError\(\d+|_error\(\d+), "(\w+)"', APP_SRC)) | {"not_found", "internal_error"}
@@ -86,6 +89,12 @@ class StaticContractTests(unittest.TestCase):
 
     def test_limits_match_the_backend(self):
         self.assertIn(f"const MAX_BYTES = {MAX_FILE_BYTES // 2**20} * 1024 * 1024;", JS)
+        self.assertIn(f"const MAX_TEXT_CHARS = {api.MAX_TEXT_CHARS};", JS)
+        self.assertIn(f"up to {api.MAX_TEXT_CHARS:,} characters", HTML)  # visible limits
+        self.assertIn(f"0 / {api.MAX_TEXT_CHARS:,} characters", HTML)
+        self.assertIn(f"{api.MAX_ROWS:,} records", HTML)
+        self.assertEqual(api.APP_LANGUAGES, ("en",))
+        self.assertIn("Only English rows (<code>en</code>) are classified", HTML)
         page = int(re.search(r"const PAGE_SIZE = (\d+);", JS).group(1))
         self.assertLessEqual(page, api.MAX_PAGE)
         labels = re.search(r"const LABELS = \[(.*)\];", JS).group(1)
@@ -106,6 +115,65 @@ class StaticContractTests(unittest.TestCase):
         self.assertIn('$("data-use-notice").textContent = status.data_use_notice', JS)
         self.assertIn('$("results-notice").textContent = result.data_use_notice', JS)
         self.assertNotIn(DATA_USE_NOTICE[:40], HTML + JS)
+
+    def test_single_text_request_matches_the_backend_contract(self):
+        self.assertEqual(set(api.TextRequest.model_fields), {"text"})
+        self.assertIn('api("/api/classify-text", { method: "POST",', JS)
+        self.assertIn('headers: { "Content-Type": "application/json" }', JS)
+        self.assertIn('body: JSON.stringify({ text: $("text-input").value })', JS)  # sent as typed, not trimmed
+        self.assertIn('$("text-form").addEventListener("submit", classifyText)', JS)
+
+    def test_single_text_result_shows_label_confidence_and_all_four_probabilities(self):
+        for label in api.LABELS:
+            self.assertIn(f'<dd id="prob-{label}"></dd>', HTML)
+        self.assertIn('for (const l of LABELS) $("prob-" + l).textContent = percent(probabilities[l]);', JS)
+        self.assertIn('$("text-confidence").textContent = percent(result.confidence)', JS)
+        self.assertIn("const label = LABELS.includes(result.label) ? result.label", JS)  # unknown labels not shown
+        self.assertIn('typeof p === "number"', JS)  # a missing probability shows "—", never NaN
+
+    def test_character_limit_and_invalid_input(self):
+        self.assertIn("[...$(\"text-input\").value].length", JS)  # code points, as the server's len()
+        self.assertNotRegex(HTML, r'<textarea[^>]*maxlength')  # maxlength counts UTF-16 units, not code points
+        self.assertIn("if (!$(\"text-input\").value.trim()) return ERROR_TEXT.empty_text;", JS)
+        self.assertIn("if (textLength() > MAX_TEXT_CHARS) return ERROR_TEXT.text_too_long;", JS)
+        self.assertIn('$("text-button").disabled = state.busy || !state.canClassify || checkText() !== "";', JS)
+        self.assertRegex(HTML, r'<button id="text-button" type="submit" disabled>')  # off until model + text ok
+        for code in ("empty_text", "text_too_long", "invalid_request", "prediction_failed"):
+            self.assertIn(code, js_object_keys("ERROR_TEXT"))
+
+    def test_busy_and_unavailable_responses(self):
+        keys = js_object_keys("ERROR_TEXT")
+        self.assertTrue({"busy", "model_unavailable", "network"} <= keys)
+        self.assertIn("one at a time", re.search(r"busy: (.*)", JS).group(1))  # not worded for files only
+        # the text request goes through api(), which maps server codes to ERROR_TEXT; one busy flag for both forms
+        text_flow = JS[JS.index("async function classifyText"):JS.index("const percent")]
+        self.assertIn("state.busy = true", text_flow)
+        self.assertIn('setMessage("text-message", err.message, "error")', text_flow)
+        self.assertIn("state.busy = false", text_flow)
+
+    def test_research_only_notice_and_data_use_notice_for_single_text(self):
+        banner = re.search(r'<p id="text-research" class="banner warn">([^<]*)</p>', HTML)
+        self.assertIsNotNone(banner)  # visible by default inside the result
+        self.assertIn("NOT approved for production", banner.group(1))
+        self.assertIn('$("text-research").hidden = result.production === true;', JS)  # hidden only on explicit true
+        self.assertIn('<p id="text-notice" class="notice"></p>', HTML)
+        self.assertIn('$("text-notice").textContent = result.data_use_notice', JS)
+        for claim in ("independently validated", "independently evaluated", "production-ready", "approved model"):
+            self.assertNotIn(claim, (HTML + JS).lower())
+
+    def test_truncation_warning_only_when_true(self):
+        self.assertRegex(HTML, r'<p id="text-truncated" class="banner warn" hidden></p>')
+        self.assertIn('$("text-truncated").hidden = result.truncated !== true;', JS)  # false and null: hidden
+        self.assertIn('$("text-truncated").textContent = result.truncated === true', JS)  # and no stale text
+
+    def test_csv_workflow_is_kept(self):
+        for snippet in ('$("upload-form").addEventListener("submit", classify)', '"/rows?"', '"/download"',
+                        '$("sentiment-filter").addEventListener("change", changeFilter)',
+                        '$("errors-only").addEventListener("change", changeFilter)', "function showDetail(row)",
+                        '$("next-page")', '$("prev-page")', '$("download-button").addEventListener("click", download)'):
+            self.assertIn(snippet, JS)
+        self.assertIn("too_many_rows", js_object_keys("ERROR_TEXT"))
+        self.assertIn('if (code === "too_many_rows" && serverMessage) return serverMessage;', JS)
 
 
 def find_edge() -> str | None:
@@ -144,6 +212,7 @@ class LiveBrowserTests(unittest.TestCase):
         self.assertIn("The model folder does not exist", dom)
         self.assertIn("status-unavailable", dom)
         self.assertRegex(dom, r'<button id="classify-button" type="submit" disabled')
+        self.assertRegex(dom, r'<button id="text-button" type="submit" disabled')
         self.assertIn("No model loaded.", dom)
         self.assertIn(DATA_USE_NOTICE, dom)  # shown even when no model is loaded
 

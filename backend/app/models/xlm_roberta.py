@@ -125,6 +125,11 @@ class XlmRoberta:
         return self.tokenizer(texts, truncation=True, max_length=self.info["config"]["max_length"], padding=True,
                               return_tensors="pt")
 
+    def truncates(self, text: str) -> bool:
+        """True when predict() reads only the first max_length tokens of this text (special tokens counted,
+        as in _encode). Tokenizes only; prediction is unchanged."""
+        return len(self.tokenizer(text)["input_ids"]) > self.info["config"]["max_length"]
+
     def predict(self, texts: list[str]) -> list[Prediction]:
         import torch
 

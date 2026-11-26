@@ -3,6 +3,7 @@
 "use strict";
 
 const MAX_BYTES = 50 * 1024 * 1024;
+const MAX_TEXT_CHARS = 5000;
 const PAGE_SIZE = 50;
 const LABELS = ["positive", "negative", "neutral", "mixed"];
 
@@ -33,9 +34,13 @@ const ERROR_TEXT = {
   model_unavailable: "Classification is switched off because no usable model is loaded.",
   not_csv: "Only .csv files are accepted.",
   too_large: "The file is larger than 50 MB.",
+  too_many_rows: "The file has more than 5,000 records. Split it into smaller files.",
   ingestion_error: "The file could not be read",
-  busy: "Another file is being classified. Please wait for it to finish, then try again.",
+  busy: "Another classification is running (Centi does one at a time). Please wait for it to finish, then try again.",
   output_failed: "Classification could not produce a verified output. Nothing was saved.",
+  empty_text: "Enter a comment to classify.",
+  text_too_long: "The comment is longer than 5,000 characters. Shorten it and try again.",
+  prediction_failed: "The model could not classify this comment. Try again; if it repeats, report it.",
   job_not_found: "These results are no longer available (they are kept for 24 hours). Please classify the file again.",
   not_found: "Not found.",
   invalid_request: "The request was not valid.",
@@ -66,6 +71,7 @@ async function api(path, options) {
 
 function errorMessage(code, serverMessage) {
   if (code === "ingestion_error" && serverMessage) return ERROR_TEXT.ingestion_error + ": " + serverMessage;
+  if (code === "too_many_rows" && serverMessage) return serverMessage; // states the file's record count
   return ERROR_TEXT[code] || serverMessage || ERROR_TEXT.internal_error;
 }
 
@@ -82,7 +88,7 @@ function renderModel(status) {
   section.className = "card status status-" + status.status;
   $("model-status").textContent = STATUS_TEXT[status.status] || "Model status unknown";
   let reason = "";
-  if (status.status === "ready") reason = "Uploaded files will be classified with the model below.";
+  if (status.status === "ready") reason = "Comments and uploaded files will be classified with the model below.";
   else if (status.reason) reason = REASON_TEXT[status.reason] || status.message || status.reason;
   else reason = status.message || "";
   if (status.status === "research_only") reason = "Results are for research only. " + reason;
@@ -128,9 +134,11 @@ function checkFile(file) {
   return "";
 }
 
+// Both buttons: the server classifies one request at a time, so either running request disables both.
 function updateClassifyButton() {
   const file = $("file-input").files[0];
   $("classify-button").disabled = state.busy || !state.canClassify || checkFile(file) !== "";
+  $("text-button").disabled = state.busy || !state.canClassify || checkText() !== "";
 }
 
 function onFileChosen() {
@@ -165,6 +173,68 @@ async function classify(event) {
     state.busy = false;
     updateClassifyButton();
   }
+}
+
+// ---- Single comment -----------------------------------------------------------------------------------------
+
+const textLength = () => [...$("text-input").value].length; // Unicode code points, as the server counts them
+
+// Returns an error message, or "" when the comment can be sent.
+function checkText() {
+  if (!$("text-input").value.trim()) return ERROR_TEXT.empty_text;
+  if (textLength() > MAX_TEXT_CHARS) return ERROR_TEXT.text_too_long;
+  return "";
+}
+
+function onTextInput() {
+  const n = textLength();
+  const counter = $("text-counter");
+  counter.textContent = n.toLocaleString("en") + " / " + MAX_TEXT_CHARS.toLocaleString("en") + " characters"
+    + (n > MAX_TEXT_CHARS ? ": too long, remove " + (n - MAX_TEXT_CHARS).toLocaleString("en") : "");
+  counter.className = "hint" + (n > MAX_TEXT_CHARS ? " over" : "");
+  updateClassifyButton();
+}
+
+async function classifyText(event) {
+  event.preventDefault();
+  const problem = checkText();
+  if (problem) { setMessage("text-message", problem, "error"); return; }
+  if (state.busy || !state.canClassify) return;
+  state.busy = true;
+  updateClassifyButton();
+  $("text-result").hidden = true;
+  setMessage("text-message", "Classifying…", "");
+  try {
+    const result = await api("/api/classify-text", { method: "POST", headers: { "Content-Type": "application/json" },
+                                                     body: JSON.stringify({ text: $("text-input").value }) });
+    setMessage("text-message", "Done.", "ok");
+    showTextResult(result);
+  } catch (err) {
+    setMessage("text-message", err.message, "error");
+  } finally {
+    state.busy = false;
+    updateClassifyButton();
+  }
+}
+
+const percent = (p) => (typeof p === "number" ? (100 * p).toFixed(1) + "%" : "—");
+
+function showTextResult(result) {
+  const label = LABELS.includes(result.label) ? result.label : "";
+  $("text-label").textContent = label || "—";
+  $("text-label").className = label ? "label label-" + label : "";
+  $("text-confidence").textContent = percent(result.confidence);
+  const probabilities = result.probabilities || {};
+  for (const l of LABELS) $("prob-" + l).textContent = percent(probabilities[l]);
+  $("text-research").hidden = result.production === true; // shown unless the server says production
+  // only true warns; false and null (a model without a token limit) say nothing
+  $("text-truncated").hidden = result.truncated !== true;
+  const read = Number.isInteger(result.max_tokens) ? result.max_tokens + " tokens" : "part";
+  $("text-truncated").textContent = result.truncated === true
+    ? "Long comment: the model read only its first " + read + ". The rest did not affect this result."
+    : "";
+  $("text-notice").textContent = result.data_use_notice || "";
+  $("text-result").hidden = false;
 }
 
 // ---- Results ------------------------------------------------------------------------------------------------
@@ -344,6 +414,8 @@ function changeFilter() {
 document.addEventListener("DOMContentLoaded", () => {
   $("file-input").addEventListener("change", onFileChosen);
   $("upload-form").addEventListener("submit", classify);
+  $("text-input").addEventListener("input", onTextInput);
+  $("text-form").addEventListener("submit", classifyText);
   $("sentiment-filter").addEventListener("change", changeFilter);
   $("errors-only").addEventListener("change", changeFilter);
   $("prev-page").addEventListener("click", () => { state.offset = Math.max(0, state.offset - PAGE_SIZE); loadRows(); });
