@@ -1,0 +1,7 @@
+# Local web application (backend/app/api). Install after requirements-ml.txt:
+#   .venv\Scripts\python.exe -m pip install -r requirements-app.txt
+# Resolved against Python 3.14 and the pinned ML stack (pydantic 2.14.3) on 2026-11-20; nothing in it is upgraded.
+fastapi==0.165.0
+uvicorn==0.54.0
+python-multipart==0.0.34
+httpx==0.28.1  # tests only (FastAPI TestClient)

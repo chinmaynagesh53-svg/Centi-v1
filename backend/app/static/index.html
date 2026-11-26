@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Centi V1 — Sentiment classification</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <h1>Centi V1</h1>
+    <p class="subtitle">Four-class sentiment classification of CSV comments. Runs on this computer only.</p>
+  </header>
+
+  <main>
+    <section id="model-section" class="card status status-loading" aria-live="polite">
+      <h2>Model status</h2>
+      <p id="model-status" class="status-title">Checking the model…</p>
+      <p id="model-reason" class="muted"></p>
+    </section>
+
+    <section class="card">
+      <h2>1. Upload a CSV</h2>
+      <form id="upload-form" novalidate>
+        <div class="field">
+          <label for="file-input">CSV file (.csv, up to 50 MB)</label>
+          <input id="file-input" name="file" type="file" accept=".csv,text/csv">
+        </div>
+        <div class="field">
+          <label for="text-column">Column that holds the comment text</label>
+          <input id="text-column" name="text_column" type="text" value="text" maxlength="200" autocomplete="off">
+          <p class="hint">The file also needs a <code>language</code> column (en, hi, es or ru). A <code>comment_id</code> column is optional.</p>
+        </div>
+        <button id="classify-button" type="submit" disabled>Classify</button>
+        <p id="upload-message" class="message" role="status" aria-live="polite"></p>
+      </form>
+    </section>
+
+    <section id="results-section" class="card" hidden>
+      <h2>2. Results</h2>
+      <p id="research-banner" class="banner warn" hidden>Research only: these results come from a model that is NOT approved for production.</p>
+      <p id="results-warning" class="banner warn" hidden></p>
+      <p id="results-notice" class="notice"></p>
+      <dl class="summary">
+        <div><dt>Total records</dt><dd id="sum-rows">0</dd></div>
+        <div><dt>Classified</dt><dd id="sum-classified">0</dd></div>
+        <div><dt>Invalid or failed</dt><dd id="sum-invalid">0</dd></div>
+        <div class="positive"><dt>Positive</dt><dd id="sum-positive">0</dd></div>
+        <div class="negative"><dt>Negative</dt><dd id="sum-negative">0</dd></div>
+        <div class="neutral"><dt>Neutral</dt><dd id="sum-neutral">0</dd></div>
+        <div class="mixed"><dt>Mixed</dt><dd id="sum-mixed">0</dd></div>
+      </dl>
+      <div id="distribution" class="distribution" role="img" aria-label="Sentiment distribution"></div>
+      <p class="hint">Results are kept on this computer for 24 hours (until <span id="expires"></span>).</p>
+      <button id="download-button" type="button">Download classified CSV</button>
+      <p id="download-message" class="message" role="status" aria-live="polite"></p>
+
+      <div class="filters">
+        <label for="sentiment-filter">Sentiment</label>
+        <select id="sentiment-filter">
+          <option value="">All</option>
+          <option value="positive">Positive</option>
+          <option value="negative">Negative</option>
+          <option value="neutral">Neutral</option>
+          <option value="mixed">Mixed</option>
+        </select>
+        <label class="inline"><input id="errors-only" type="checkbox"> Errors only</label>
+      </div>
+
+      <p id="rows-message" class="message" role="status" aria-live="polite"></p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>#</th><th>Comment ID</th><th>Comment</th><th>Language</th><th>Sentiment</th><th>Confidence</th><th>Error</th><th></th></tr>
+          </thead>
+          <tbody id="rows-body"></tbody>
+        </table>
+      </div>
+      <div class="pager">
+        <button id="prev-page" type="button">Previous</button>
+        <span id="page-info"></span>
+        <button id="next-page" type="button">Next</button>
+      </div>
+    </section>
+
+    <section id="detail-section" class="card" hidden aria-live="polite">
+      <h2>Record details</h2>
+      <dl class="detail">
+        <dt>Comment ID</dt><dd id="detail-id"></dd>
+        <dt>Language</dt><dd id="detail-language"></dd>
+        <dt>Original text</dt><dd id="detail-text" class="original"></dd>
+        <dt>Sentiment</dt><dd id="detail-sentiment"></dd>
+        <dt>Confidence</dt><dd id="detail-confidence"></dd>
+        <dt>Mixed breakdown</dt><dd id="detail-breakdown"></dd>
+        <dt>Processing error</dt><dd id="detail-error"></dd>
+      </dl>
+      <button id="detail-close" type="button">Close</button>
+    </section>
+  </main>
+
+  <footer>
+    <p id="model-identity" class="muted"></p>
+    <p id="data-use-notice" class="notice"></p>
+  </footer>
+</body>
+</html>
