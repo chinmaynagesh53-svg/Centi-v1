@@ -65,3 +65,27 @@ signature.
 | # | Decision |
 |---|---|
 | M1 | P5's `candidate` gains a required field `metadata_sha256`. Before the model loads, the route refuses unless the candidate folder's `metadata.json` hashes to it, and it re-checks this at step 10. `metadata.json` lists the SHA-256 of `config.json`, `tokenizer.json`, `tokenizer_config.json` and `model.safetensors`, and the model wrapper (`XlmRoberta.load`, unchanged) refuses a listed file that does not match it or any unlisted file, so anchoring `metadata.json` fixes all four files. `model.safetensors` keeps its own P5 hash check. The format string stays `centi-preregistration/1` (no P5 file existed). Approved baseline: `8f8ac8cf7abe614dd2aa542a47ee6ffd1b4846f8c489c7cf4727515c107b694c` (`docs/provenance/xlmr_tv_v1_en_01_retrospective_attestation.md` §1); on 2026-11-26 all five model files were re-hashed and matched §1. `backend/__init__.py` and root-level Python files stay outside the pin (accepted limitation). Implemented in `scripts/preregistered_route.py` with synthetic tests; committed in `f74cfab92e1e1afac31460ed1f53ba2372ac431c`. This changes pinned code, so it needs P13 owner review before P5 |
+
+## Addendum 2026-11-26: P13 owner review
+
+Owner review statement of 2026-11-26, recorded on that date in the owner's words. It adds to the earlier addenda and
+does not reword them. An AI coding assistant recorded it from the owner's instruction. It is not a signature.
+
+> "I have reviewed the technical findings for commits `4a22958`, `0ebe987`, `049cf7d`, `d7781ce` and `f74cfab`,
+> together with documentation commit `3fd1d48`.
+>
+> I find the implementation consistent with the recorded design decisions and found no confirmed correctness defects
+> in the reviewed changes.
+>
+> I retain the existing P5 pin scope, including the exclusion of `backend/__init__.py` and root-level Python files. I
+> acknowledge that later committed changes to unpinned files can pass the B2 ancestry check.
+>
+> I accept the documented check-then-load race for this version.
+>
+> I acknowledge that the test evidence is synthetic and that builder verification's real-Git behavior rests on the
+> previous Step 5a run.
+>
+> This review does not authorize P5, training, or any push."
+
+This record does not address whether implementing consumed-registry builder decisions 4–7 and 6a–6c was authorised;
+that question stays open.
