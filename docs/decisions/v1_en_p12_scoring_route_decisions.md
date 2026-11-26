@@ -55,3 +55,13 @@ a signature.
 | # | Decision |
 |---|---|
 | E1 | Step 4 no longer requires `HEAD` to equal P5's pinned commit. It requires that commit to be an ancestor of `HEAD` (`git merge-base <commit> HEAD` equals the commit). Pinned-file integrity is still enforced: every `.py` file under `backend/app/` and `scripts/` must hash to its P5 value with none added or removed, and `git status --porcelain` must list no pinned file. A change to any pinned file still needs a recorded owner decision and a new P5 file, never an override flag. Implemented in `scripts/preregistered_route.py` (`check_code`) with synthetic tests, committed in `4a22958`. The design text in `docs/evaluation/v1_en_scoring_route_design.md` (§ step 4 and question E) is not edited; this addendum supersedes its `HEAD` equality wording |
+
+## Addendum 2026-11-26: model-file integrity (owner decision M1)
+
+Owner decision M1 of 2026-11-26, chosen in answer to the M1 assessment (option C). Added on that date. It adds to
+step 8 and does not reword earlier decisions. An AI coding assistant wrote this from the owner's answer. It is not a
+signature.
+
+| # | Decision |
+|---|---|
+| M1 | P5's `candidate` gains a required field `metadata_sha256`. Before the model loads, the route refuses unless the candidate folder's `metadata.json` hashes to it, and it re-checks this at step 10. `metadata.json` lists the SHA-256 of `config.json`, `tokenizer.json`, `tokenizer_config.json` and `model.safetensors`, and the model wrapper (`XlmRoberta.load`, unchanged) refuses a listed file that does not match it or any unlisted file, so anchoring `metadata.json` fixes all four files. `model.safetensors` keeps its own P5 hash check. The format string stays `centi-preregistration/1` (no P5 file existed). Approved baseline: `8f8ac8cf7abe614dd2aa542a47ee6ffd1b4846f8c489c7cf4727515c107b694c` (`docs/provenance/xlmr_tv_v1_en_01_retrospective_attestation.md` §1); on 2026-11-26 all five model files were re-hashed and matched §1. `backend/__init__.py` and root-level Python files stay outside the pin (accepted limitation). Implemented in `scripts/preregistered_route.py` with synthetic tests; not committed. This changes pinned code, so it needs P13 owner review before P5 |

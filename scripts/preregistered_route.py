@@ -22,7 +22,9 @@ Design: docs/evaluation/v1_en_scoring_route_design.md, as amended by docs/decisi
      normalised_text_sha256 are read; refuses if any member's ID or normalised-text hash is among them. Text is
      never read and require_clean is never called on those IDs
   8  checked load: model.safetensors' SHA-256 equals P5's candidate hash, and so does every weights_sha256 in the
-     pinned W5 result (whose own SHA-256 must equal P5's); only then the model wrapper loads it (research_only
+     pinned W5 result (whose own SHA-256 must equal P5's); metadata.json's SHA-256 equals P5's
+     candidate.metadata_sha256 (owner decision M1, 2026-11-26: the wrapper then checks every other model file
+     against metadata.json's hash list and refuses extra files); only then the model wrapper loads it (research_only
      accepted here, the app's loader is not used or changed); it must predict exactly the four labels
   9  predict each member once with class scores; the predicted label is the argmax of the scores
  10  steps 3-5 and every hashed input are re-checked: anything changed while the model ran refuses
@@ -36,7 +38,7 @@ P5 file (JSON, every field required, no other field allowed):
     {"format": "centi-preregistration/1",
      "created": "YYYY-MM-DD",                       # must not be after the frozen manifest's created date
      "set_id": "<frozen set folder name>",
-     "candidate": {"model_dir": "<path>", "safetensors_sha256": "<64 hex>"},
+     "candidate": {"model_dir": "<path>", "safetensors_sha256": "<64 hex>", "metadata_sha256": "<64 hex>"},
      "run_record": {"path": "<path>", "sha256": "<64 hex>", "normaliser": "normalise_for_duplicates"},
      "code_manifest": {"commit": "<40 hex>", "files": [{"path": "backend/app/...py", "sha256": "<64 hex>"}, ...]},
                                                     # sorted by path; every .py under backend/app/ and scripts/
@@ -99,6 +101,7 @@ NORMALISER = "normalise_for_duplicates"
 COMPANION_FORMAT = "centi-run-record-companion/1"
 COMPANION_FIELDS = ("format", "created", "run_record", "leakage_normaliser")
 WEIGHTS_FILE = "model.safetensors"
+METADATA_FILE = "metadata.json"
 APPROVED_RULES = {"W1_min_accuracy": ev.W1_MIN_ACCURACY, "W2_min_recall": ev.W2_MIN_RECALL,
                   "W3_min_mixed_recall": ev.W3_MIN_MIXED_RECALL, "W3_min_mixed_precision": ev.W3_MIN_MIXED_PRECISION}
 W5_LIMITS = {k: v[0] for k, v in bw.LIMITS.items()}
@@ -151,10 +154,11 @@ def validate_p5(p) -> list[str]:
     except (TypeError, ValueError):
         problems.append("created must be a YYYY-MM-DD date")
     need(isinstance(p["set_id"], str) and bool(_SLUG.fullmatch(p["set_id"])), "set_id must be a folder name")
-    if obj(p["candidate"], ("model_dir", "safetensors_sha256"), "candidate"):
+    if obj(p["candidate"], ("model_dir", "safetensors_sha256", "metadata_sha256"), "candidate"):
         need(_is_str(p["candidate"]["model_dir"]), "candidate.model_dir must be a path")
-        need(isinstance(p["candidate"]["safetensors_sha256"], str)
-             and bool(_HEX64.fullmatch(p["candidate"]["safetensors_sha256"])), "candidate.safetensors_sha256 invalid")
+        for key in ("safetensors_sha256", "metadata_sha256"):
+            need(isinstance(p["candidate"][key], str) and bool(_HEX64.fullmatch(p["candidate"][key])),
+                 f"candidate.{key} invalid")
     for name, extra in (("run_record", ("normaliser",)), ("w5_benchmark", ())):
         if obj(p[name], ("path", "sha256", *extra), name):
             need(_is_str(p[name]["path"]), f"{name}.path must be a path")
@@ -397,6 +401,10 @@ def checked_load(p5: dict, root: Path, load=None):
         raise Refused(f"no {WEIGHTS_FILE} in the candidate's model folder")
     if (weights_sha := cr.sha256(weights.read_bytes())) != want:
         raise Refused("the candidate's safetensors SHA-256 is not the pre-registered one")
+    # metadata.json lists every other model file's hash, so anchoring it fixes config and tokenizer files too (M1)
+    meta = model_dir / METADATA_FILE
+    if not meta.is_file() or cr.sha256(meta.read_bytes()) != p5["candidate"]["metadata_sha256"]:
+        raise Refused(f"the candidate's {METADATA_FILE} SHA-256 is not the pre-registered one")
     w5, w5_sha = _read_json_hashed(_resolve(p5["w5_benchmark"]["path"], root), "W5 benchmark result")
     if w5_sha != p5["w5_benchmark"]["sha256"]:
         raise Refused("the W5 benchmark result's SHA-256 is not the pre-registered one")
@@ -540,6 +548,7 @@ def evaluate_preregistered(p5_path: Path, manifest_path: Path, *, output_root: P
                    "libraries": p5["libraries"], "manifest_sha256": m_sha,
                    "eval_csv_sha256": m["eval_csv"]["sha256"], "run_record_sha256": run_sha[0],
                    "training_run_record_sha256": run_sha[1], "run_record_normaliser": NORMALISER, "candidate_safetensors_sha256": weights_sha,
+                   "candidate_metadata_sha256": p5["candidate"]["metadata_sha256"],
                    "w5_benchmark_sha256": w5_sha, "consumed_registry": registry.identity,
                    "calibrator": "none", "threshold": "none", "supplementary_set": "none"},
         "records": len(frame),

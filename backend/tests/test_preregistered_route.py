@@ -31,6 +31,7 @@ def setUpModule():
 COMMIT = "c" * 40
 LIBS = {"torch": "9.9.9", "transformers": "8.8.8", "scikit-learn": "7.7.7", "numpy": "6.6.6", "pandas": "5.5.5"}
 WEIGHTS = b"synthetic safetensors bytes"
+METADATA = b'{"synthetic": "metadata"}'
 SET_ID = "syn_fresh_set_01"
 
 
@@ -94,6 +95,7 @@ class Route(unittest.TestCase):
         (d / "model").mkdir()
         (d / "model" / pr.WEIGHTS_FILE).write_bytes(WEIGHTS)
         self.weights_sha = cr.sha256(WEIGHTS)
+        (d / "model" / pr.METADATA_FILE).write_bytes(METADATA)
         self.write_json(d / "run_record.json", {
             "normaliser": "normalise_for_duplicates",
             "training": {"comment_ids": ["TRAIN-1", "TRAIN-2"], "normalised_text_sha256": ["a" * 64, "b" * 64]},
@@ -119,7 +121,8 @@ class Route(unittest.TestCase):
 
     def p5(self, statistic="median"):
         return {"format": pr.FORMAT, "created": "2000-01-01", "set_id": SET_ID,
-                "candidate": {"model_dir": str(self.dir / "model"), "safetensors_sha256": self.weights_sha},
+                "candidate": {"model_dir": str(self.dir / "model"), "safetensors_sha256": self.weights_sha,
+                              "metadata_sha256": cr.sha256(METADATA)},
                 "run_record": {"path": str(self.dir / "run_record.json"), "normaliser": "normalise_for_duplicates",
                                "sha256": cr.sha256((self.dir / "run_record.json").read_bytes())},
                 "code_manifest": {"commit": COMMIT, "files": pr.code_files(self.code)},
@@ -447,6 +450,24 @@ class Route(unittest.TestCase):
         self.refuses("safetensors SHA-256")
         self.assertEqual(self.loaded, 0)  # checked before loading
 
+    def test_metadata_hash_differs_or_missing(self):
+        meta = self.dir / "model" / pr.METADATA_FILE
+        for change in (lambda: meta.write_bytes(METADATA + b" "), lambda: meta.write_text("{not json"), meta.unlink):
+            with self.subTest():
+                change()
+                self.refuses("metadata.json SHA-256")
+                self.assertEqual(self.loaded, 0)  # checked before loading, so a malformed file is never parsed
+
+    def test_p5_metadata_hash_missing_or_invalid(self):
+        for change in (lambda c: c.pop("metadata_sha256"), lambda c: c.update(metadata_sha256="A" * 64),
+                       lambda c: c.update(metadata_sha256=None), lambda c: c.update(tokenizer_sha256="a" * 64)):
+            with self.subTest():
+                p = self.p5()
+                change(p["candidate"])
+                self.write_p5(p)
+                self.refuses("pre-registration file invalid")
+                self.assertEqual(self.loaded, 0)
+
     def test_w5_weights_sha_differs(self):
         self.write_w5(weights="e" * 64)
         self.write_p5()
@@ -478,6 +499,11 @@ class Route(unittest.TestCase):
         csv.write_bytes(original)
         self.model = FakeModel(self.truth, during=lambda: (self.dir / "w5.json").write_text("{}"))
         self.refuses("W5 benchmark result's SHA-256")
+        self.write_w5()
+        self.write_p5()
+        meta = self.dir / "model" / pr.METADATA_FILE
+        self.model = FakeModel(self.truth, during=lambda: meta.write_bytes(METADATA + b" "))
+        self.refuses("metadata.json SHA-256")  # step 10 re-check
 
     # --- passing runs ---
 
@@ -502,6 +528,7 @@ class Route(unittest.TestCase):
         self.assertAlmostEqual(r["calibration"]["ece"], 0.3)
         self.assertEqual(r["inputs"]["preregistration_sha256"], cr.sha256(self.p5_path.read_bytes()))
         self.assertEqual(r["inputs"]["candidate_safetensors_sha256"], self.weights_sha)
+        self.assertEqual(r["inputs"]["candidate_metadata_sha256"], cr.sha256(METADATA))
         d = r["disclosures"]
         self.assertEqual(d["data_use_notice"], DATA_USE_NOTICE)
         self.assertEqual(d["usage_terms"], [f"Usage terms recorded in {sdr}; this is not a claim of permission."
