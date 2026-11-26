@@ -130,7 +130,15 @@ that.
 
 - The P5 status row in `v1_en_fresh_independent_evaluation_protocol.md` and checklist item 13 are not updated, because
   both files are excluded (§2.3). This record and the P5 file are the P5 status until the owner decides otherwise.
-- Nothing is staged, committed or pushed. No set exists, and nothing has been frozen or evaluated.
+- **Commits (local, not pushed):** when this record was first written, nothing was staged or committed. With
+  separate owner authorizations, the following were committed on `main` on 2026-11-27:
+  - `a4b9bc979f8a5b48b8273f78d8aa778d6b963138` adds the P5 file and this record;
+  - `299d85ac8b476f299cebe18b477c73f9dd4249b6` adds the `.gitattributes` rule `docs/decisions/*.json -text` (§7);
+  - `7562f6f867b045f78d503f0711c65a63f31b78a7` records that line-ending safeguard in §7.
+
+  This §8 update is a later change to this record. Its commit is in the Git history. None of these commits changes
+  the P5 file, whose SHA-256 is still `abacfe5e…a478a7`, and none of them is pushed.
+- No set exists, and nothing has been frozen or evaluated.
 - The frozen set's manifest must later record this P5 file's SHA-256. Any edit to the P5 file before then changes that
   hash and requires this record to be updated.
 
