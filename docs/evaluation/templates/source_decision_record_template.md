@@ -5,6 +5,8 @@ Blank template. Copy it to docs/decisions/sources/<SDR-ID>.md (for example SDR-0
 The docs/decisions/sources/ folder doesn't exist yet. Create it when the first record is filed.
 Write `unknown` where the source doesn't document a value. Never estimate or invent a value.
 Never paste comment text, usernames, handles, names, profile links or any other personal details into this record.
+One exception (2026-11-27): a Kaggle uploader is identified only by the public account display name or organisation
+name shown on the dataset page. Never record their private name, contact details, profile link or other personal details.
 Policy: docs/decisions/v1_en_evaluation_sources_revision.md and protocol §2.
 A filled record does not approve the source. Approval is section 9, signed off by the owner.
 -->
@@ -17,9 +19,14 @@ A filled record does not approve the source. Approval is section 9, signed off b
 
 | Field | Value |
 |---|---|
-| Acquisition route | `bulk upload` (supplied by a person) or `published dataset` (from its original distributor) |
-| Supplied by | Owner / other person (role only, no name) / distributor name |
+| Acquisition route | `bulk upload` (supplied by a person), `published dataset` (from its original distributor) or `Kaggle-hosted dataset` (including a legitimate re-upload; protocol §2, amended 2026-11-27) |
+| Supplied by | Owner / other person (role only, no name) / distributor name / Kaggle uploader (below) |
 | Distributor and version (published datasets) | <distributor, dataset version or release, page or DOI as cited by the authors>, or `not applicable` |
+| Kaggle uploader (Kaggle-hosted datasets) | <public account display name or organisation name shown on the dataset page>, or `not applicable` |
+| Kaggle dataset version (Kaggle-hosted datasets) | <version and date shown on the dataset page>, or `not applicable` |
+| Original dataset creator or distributor (Kaggle-hosted datasets) | <as documented, with the evidence location>, or `unknown` / `not applicable` |
+| Source from which the uploader obtained the dataset (Kaggle-hosted datasets) | <as documented by the uploader, with the evidence location>, or `not applicable` |
+| Licence shown by the uploader (Kaggle-hosted datasets) | <licence name as shown on the dataset page>, `not recorded` or `not applicable`. Optional provenance only (2026-11-27 policy): not an eligibility requirement, and never treated as permission to use or redistribute |
 | `acquisition_date` | <YYYY-MM-DD the project received the file> |
 | File name and size | <name>, <bytes> |
 | Source file SHA-256 | <64 hex characters>, recorded on arrival before any processing |
@@ -41,20 +48,20 @@ A filled record does not approve the source. Approval is section 9, signed off b
 | Post dates available per record? | `yes` / `partial` / `no`. Where missing, `collection_date` is `unknown` |
 | Evidence | <the paper, datasheet or distributor documentation, or the supplier's written account> |
 
-## 3. Usage terms (required for every source)
+## 3. Usage terms (optional provenance; not an eligibility requirement)
 
 | Field | Value |
 |---|---|
-| Original platform terms | <the terms that apply, with the version or date where known> or `could not be identified` |
-| Distributor licence or terms | <the licence name and text location> or `not applicable` / `could not be identified` |
-| Supplier's account of how they obtained the file | <summary> |
-| Owner's written assessment: is non-commercial evaluation use consistent with these terms? | `consistent` / `inconsistent` / `cannot assess`, with the reason |
+| Original platform terms | <the terms, with the version or date where known> or `not recorded` |
+| Distributor licence or terms | <the licence name and text location> or `not applicable` / `not recorded` |
+| Supplier's account of how they obtained the file | <summary> or `not recorded` |
 
-If the terms can't be identified, or the assessment is `inconsistent` or `cannot assess`, the source is ineligible. A
-`cannot assess` source stays ineligible until a revised record, with a new assessment, resolves it.
-This section records terms and an assessment. **It is not a claim of permission**, and must never be described as one.
-Outputs that use this source carry the fixed notice plus: *"Usage terms recorded in <source record ID>; this is not a
-claim of permission."* (with this record's ID in place of <source record ID>).
+Permission, licence verification, copyright clearance and redistribution permission are **not** eligibility
+requirements, and no owner assessment of them is made (`docs/decisions/dataset_permission_not_eligibility_gate.md`,
+2026-11-27). Unresolved questions here never block approval, screening, staging, annotation or evaluation.
+This section is provenance only. **It is not a claim of permission, licence or redistribution right**, and must never
+be described as one. Outputs that use this source carry the fixed notice plus: *"Usage terms recorded in <source
+record ID>; this is not a claim of permission."* (with this record's ID in place of <source record ID>).
 
 ## 4. Record integrity
 

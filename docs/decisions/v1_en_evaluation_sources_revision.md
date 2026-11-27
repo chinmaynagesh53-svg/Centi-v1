@@ -132,6 +132,47 @@ Earlier wording is kept in `artifacts/backups/evaluation_sources_revision_202611
    - The duplicate screen covers all evaluation sources and both sets.
    - The approved parts of the protocol are marked approved.
 
+## Amendment of 2026-11-27: Kaggle-hosted datasets
+
+**Authority:** the project owner's approval of 2026-11-27. An AI coding assistant wrote this amendment from those
+instructions. It is not a signature. Decisions 1–12 above are kept as first made. When they were approved, a
+published dataset had to come from its original distributor and re-uploads were prohibited (decisions 2 and 3).
+
+1. **Exception.** An eligible dataset hosted on Kaggle, including a legitimate re-upload of a published dataset, may
+   be used. This is an exception to the original-distributor-only restriction in decisions 2 and 3. Other mirrors,
+   re-uploads and aggregators stay prohibited.
+2. **Kaggle hosting alone does not establish eligibility.** The source decision record also documents:
+   - the original dataset creator or distributor, where known;
+   - the Kaggle uploader, identified only by the public account display name or organisation name shown on the
+     dataset page;
+   - the dataset version;
+   - the source from which the uploader obtained the dataset;
+   - evidence that the uploader is permitted to redistribute it under the applicable licence or terms.
+3. **Usage terms.** The owner's written assessment (decision 7) is still required. A Kaggle licence is recorded as
+   terms; it is never treated as permission, and recording it is never a claim of permission.
+4. **Everything else stays in force:** every other part of decisions 1–12, including the exclusion of AI-exposed text (decision 9), the
+   date rules, pretraining contamination (decision 11) and every safeguard in decision 12.
+
+Documents changed: [protocol](../evaluation/v1_en_fresh_independent_evaluation_protocol.md) §2 and its header,
+[readiness checklist](../evaluation/v1_en_dataset_readiness_checklist.md) item 1 and its status line, and the
+[source decision record template](../evaluation/templates/source_decision_record_template.md) (§1, §3 and its
+personal-details note).
+
+## Deviation of 2026-11-27 for the P5 set only
+
+For `centi_v1_en_independent_01` only, the owner approved two relaxations on 2026-11-27:
+
+- a dataset provider's stated licence is enough for eligibility without established permission from the original
+  authors (Kaggle amendment item 2, last bullet);
+- an undocumented original collection method is accepted (decision 4).
+
+They are recorded in
+[centi_v1_en_independent_01_p5_source_eligibility_deviation.md](centi_v1_en_independent_01_p5_source_eligibility_deviation.md).
+The owner also waived decision 9 (AI-exposed text) for this set only, with no further text to be sent to any AI or
+external service; see
+[centi_v1_en_independent_01_p5_ai_exposure_waiver.md](centi_v1_en_independent_01_p5_ai_exposure_waiver.md).
+The wording above is unchanged and still governs every other set.
+
 ## Not decided here
 
 - Whether the other candidate sources (the dataset referred to as 393 records, or the Hu–Liu corpus) are eligible.
