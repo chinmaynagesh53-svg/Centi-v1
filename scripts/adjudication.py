@@ -43,6 +43,11 @@ adjudicator is independent (not an annotator of the file and not in NOT_INDEPEND
 adjudicator and adjudicated_label, appends ' | adjudication: <reason>' to notes, and sets
 uncertain to yes if the adjudicator was unsure (never clears it). review_status and every
 other column are never touched: nothing is approved.
+
+Schema 3 (independent evaluation): records with an uncertain annotator response count as unresolved. The adjudicator's
+uncertainty is stored in uncertain_adj (yes or no) and never changes uncertain_1, uncertain_2 or the original labels,
+so it never changes the pre-adjudication kappa. uncertain=yes must leave adjudicated_label empty; such a record must
+then be rejected (it is never approved).
 Prints counts and IDs only, never text or labels. Exit codes: 0 ok, 1 refused, 2 unreadable input.
 """
 
@@ -68,6 +73,12 @@ from scripts.validate_dataset import SENTIMENT_LABELS, SUPPORTED_LANGUAGES, Data
 SHEET_COLUMNS = ["comment_id", "language", "text", "adjudicated_label", "uncertain", "adjudication_reason"]
 # The fields a transfer may change. uncertain may only become "yes".
 TRANSFER_COLUMNS = {"adjudicator", "adjudicated_label", "notes", "uncertain"}
+# Schema 3: the adjudicator's own uncertainty goes to uncertain_adj; original responses are never touched.
+TRANSFER_COLUMNS_3 = {"adjudicator", "adjudicated_label", "notes", "uncertain_adj"}
+
+
+def is_schema3(work: pd.DataFrame) -> bool:
+    return schema_of(work.columns) == ANNOTATION_SCHEMA_3
 # IDs never accepted as an independent adjudicator, besides every annotator in the file:
 # adjudicator_2 belongs to the project owner, who is annotator 1 of TWX384.
 NOT_INDEPENDENT = {"adjudicator_2"}
@@ -82,6 +93,8 @@ def eligible(work: pd.DataFrame) -> pd.Series:
 def unresolved(work: pd.DataFrame) -> pd.Series:
     """Selectable with --ids: pending, privacy-cleared disagreements and second-annotator-uncertain records."""
     state, _ = assess(work)
+    if is_schema3(work):  # disagreement already covers every pair with an uncertain response
+        return state["disagreement"] & privacy_cleared(work) & (state["status"] == PENDING)
     v = {c: work[c].str.strip() for c in ("annotator_1", "label_1", "annotator_2", "label_2", "uncertain")}
     second_unsure = (v["label_1"].isin(SENTIMENT_LABELS) & (v["annotator_1"] != "") & (v["annotator_2"] != "")
                      & (v["annotator_1"].str.casefold() != v["annotator_2"].str.casefold())
@@ -193,6 +206,7 @@ def transfer(sheet: pd.DataFrame, work: pd.DataFrame, conf: pd.DataFrame,
     o = todo.reset_index().set_index("_id").reindex(sid)  # NaN rows where not expected
     o.index = sheet.index
     found = sid.isin(expected)
+    schema3 = is_schema3(work)
     label, unsure, reason = (sheet[c].str.strip() for c in ("adjudicated_label", "uncertain", "adjudication_reason"))
     missing = expected[~expected.isin(sid)].tolist()
     if missing:
@@ -204,13 +218,16 @@ def transfer(sheet: pd.DataFrame, work: pd.DataFrame, conf: pd.DataFrame,
          found & ((o["adjudicator"].str.strip() != "") | (o["adjudicated_label"].str.strip() != ""))),
         ("language differs from the working record", found & (sheet["language"] != o["language"])),
         ("text differs from the working record (worksheet text must never be edited)", found & (sheet["text"] != o["text"])),
-        (f"adjudicated_label must be one of {SENTIMENT_LABELS}", ~label.isin(SENTIMENT_LABELS)),
+        (f"adjudicated_label must be one of {SENTIMENT_LABELS}",
+         ~label.isin(SENTIMENT_LABELS) & ~(schema3 & (unsure == "yes") & (label == ""))),
+        ("schema 3: uncertain=yes must leave adjudicated_label empty (the record is then rejected)",
+         schema3 & (unsure == "yes") & (label != "")),
         ("uncertain must be exactly 'yes' or 'no'", ~unsure.isin(["yes", "no"])),
         ("adjudication_reason is required on every record", reason == ""),
         ("adjudication_reason must be one line without '|'", reason.str.contains(r"[|\r\n]", regex=True)),
         ("schema 3: adjudication_reason would break the notes rule (no 'source' in the reason)",
          (reason != "") & bad_schema3_notes(EXPLANATION_MARKER + " " + reason)
-         if schema_of(work.columns) == ANNOTATION_SCHEMA_3 else pd.Series(False, index=sheet.index)),
+         if schema3 else pd.Series(False, index=sheet.index)),
     ):
         if mask.any():
             refusals.append(f"{problem}: {int(mask.sum())} row(s), e.g. {sid[mask].tolist()[:10]}")
@@ -221,7 +238,10 @@ def transfer(sheet: pd.DataFrame, work: pd.DataFrame, conf: pd.DataFrame,
     rows = pd.Index(o["index"].astype(int))
     out.loc[rows, "adjudicator"] = adjudicator.strip()
     out.loc[rows, "adjudicated_label"] = label.to_numpy()
-    out.loc[rows, "uncertain"] = [("yes" if u == "yes" else prev) for u, prev in zip(unsure, out.loc[rows, "uncertain"])]
+    if schema3:
+        out.loc[rows, "uncertain_adj"] = unsure.to_numpy()
+    else:
+        out.loc[rows, "uncertain"] = [("yes" if u == "yes" else prev) for u, prev in zip(unsure, out.loc[rows, "uncertain"])]
     note = [f"{EXPLANATION_MARKER} {r}" for r in reason]
     out.loc[rows, "notes"] = [f"{prev} | {n}" if prev else n for prev, n in zip(out.loc[rows, "notes"], note)]
     if problems := verify(work, out, adjudicator, ids, agreements):
@@ -242,9 +262,11 @@ def verify(before: pd.DataFrame, after: pd.DataFrame, adjudicator: str,
         problems.append(problem)
     ids = before["comment_id"]
     todo = up_for_adjudication(before, selection, agreements)
+    schema3 = is_schema3(before)
+    allowed = TRANSFER_COLUMNS_3 if schema3 else TRANSFER_COLUMNS
     for col in before.columns:
         moved = before[col] != after[col]
-        if col not in TRANSFER_COLUMNS and moved.any():
+        if col not in allowed and moved.any():
             problems.append(f"{col} changed (never allowed): {ids[moved].tolist()[:10]}")
         elif (moved & ~todo).any():
             problems.append(f"{col} changed on a record that was not up for adjudication: {ids[moved & ~todo].tolist()[:10]}")
@@ -254,12 +276,16 @@ def verify(before: pd.DataFrame, after: pd.DataFrame, adjudicator: str,
         ("was already adjudicated before the transfer",
          todo & ((before["adjudicator"] != "") | (before["adjudicated_label"] != ""))),
         ("adjudicator is not the expected independent ID", todo & (after["adjudicator"] != adjudicator.strip())),
-        (f"adjudicated_label not one of {SENTIMENT_LABELS}", todo & ~after["adjudicated_label"].isin(SENTIMENT_LABELS)),
+        (f"adjudicated_label not one of {SENTIMENT_LABELS}", todo & ~after["adjudicated_label"].isin(SENTIMENT_LABELS)
+         & ~(schema3 & (after.get("uncertain_adj", "") == "yes") & (after["adjudicated_label"] == ""))),
+        ("schema 3: uncertain_adj is not exactly yes or no",
+         todo & ~after["uncertain_adj"].isin(["yes", "no"]) if schema3 else pd.Series(False, index=ids.index)),
         ("notes were replaced, not appended to", todo & added.isna()),
         (f"appended note is not one '{EXPLANATION_MARKER} <reason>' part",
          todo & ~added.fillna("").str.fullmatch(rf"{EXPLANATION_MARKER} [^|\r\n]*[^|\s][^|\r\n]*")),  # not \S: it matches '|'
         ("no adjudication explanation in notes", todo & ~has_explanation(after["notes"])),
         ("uncertain changed to something other than 'yes'",
+         pd.Series(False, index=ids.index) if schema3 else
          (before["uncertain"] != after["uncertain"]) & (after["uncertain"] != "yes")),
         ("became eligible for adjudication (was excluded)", up_for_adjudication(after, selection, agreements) & ~todo),
         ("approved by the transfer", assess(after)[0]["approved"] & ~assess(before)[0]["approved"]),
@@ -321,9 +347,13 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if args.mode == "verify":
         done = up_for_adjudication(first, args.ids, args.agreements)
+        schema3 = is_schema3(work)
+        unsure = work["uncertain_adj" if schema3 else "uncertain"] == "yes"
         print(f"VERIFIED: {int(done.sum())} record(s) adjudicated by {args.adjudicator.strip()}; "
-              f"{int((~done).sum())} other record(s) unchanged; only {sorted(TRANSFER_COLUMNS)} changed; "
-              f"approved: {int(assess(work)[0]['approved'].sum())}; still uncertain: {int((work['uncertain'] == 'yes').sum())}")
+              f"{int((~done).sum())} other record(s) unchanged; only "
+              f"{sorted(TRANSFER_COLUMNS_3 if schema3 else TRANSFER_COLUMNS)} changed; "
+              f"approved: {int(assess(work)[0]['approved'].sum())}; "
+              f"{'adjudicator uncertain (to reject)' if schema3 else 'still uncertain'}: {int(unsure.sum())}")
         return 0
     if args.mode == "create":
         dest, check = args.files[0], lambda df: [] if list(df.columns) == SHEET_COLUMNS else ["unexpected columns"]

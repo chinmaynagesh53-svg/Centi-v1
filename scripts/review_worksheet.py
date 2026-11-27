@@ -29,7 +29,7 @@ source_file + comment_id, same language, identical text, duplicate_warning unedi
 uncertain exactly yes/no, one valid label when uncertain=no, none when uncertain=yes) and
 refuses the whole transfer on any problem. With --write it creates a NEW file in the
 annotation template's columns: each source record unchanged except annotator_1, label_1,
-uncertain and notes (source file, duplicate warning and your review note are appended).
+uncertain (uncertain_1 in schema 3) and notes (source file, duplicate warning and your review note are appended).
 review_status stays pending; adjudicator, adjudicated_label and anonymisation are
 never set, so nothing is approved, rejected or resolved. Canonical sources (the pilot) carry
 no provenance: those fields stay blank and block approval until a person fills them in.
@@ -56,7 +56,7 @@ sys.path.insert(0, str(ROOT))  # make `backend` and `scripts` importable
 
 from backend.app.services.annotation import (  # noqa: E402
     ANNOTATION_COLUMNS, ANNOTATION_SCHEMA_3, EXPLANATION_MARKER, PENDING, REJECTED, SCHEMA3_COLUMNS,
-    UNCERTAIN_VALUES, assess, bad_schema3_notes, has_explanation, schema_of,
+    SCHEMA3_REVIEW_COLUMNS, UNCERTAIN_VALUES, assess, bad_schema3_notes, has_explanation, schema_of,
 )
 from scripts.audit_cross_batch_duplicates import load_batch  # noqa: E402
 from scripts.consumed_registry import guarded_cli, load_checked, require_frame  # noqa: E402
@@ -143,6 +143,12 @@ def compare(sheet: pd.DataFrame, sources: dict[str, pd.DataFrame]) -> tuple[list
 
 # Review fields a source record must still have blank: transfer never overwrites earlier review work.
 PRIOR_REVIEW = ["annotator_1", "label_1", "annotator_2", "label_2", "uncertain", "adjudicator", "adjudicated_label"]
+PRIOR_REVIEW_3 = [c for c in SCHEMA3_REVIEW_COLUMNS if c not in ("review_status", "notes")]
+
+
+def uncertain_column(columns) -> str:
+    """Where annotator 1's uncertainty goes: schema 3 keeps it apart from annotator 2's and the adjudicator's."""
+    return "uncertain_1" if list(columns) == SCHEMA3_COLUMNS else "uncertain"
 
 
 def annotation_rows(name: str, raw: pd.DataFrame) -> pd.DataFrame:
@@ -197,7 +203,8 @@ def transfer(sheet: pd.DataFrame, sources: dict[str, tuple[pd.DataFrame, pd.Data
     mine, unsure, ids = m["my_label"], m["uncertain"], m["comment_id"]
     found = m["o_key_id"].notna()
     repeated = m.duplicated(["source_file", "comment_id"], keep=False)
-    reviewed_before = found & ((m[[f"o_{c}" for c in PRIOR_REVIEW]].fillna("") != "").any(axis=1)
+    prior = PRIOR_REVIEW_3 if columns == SCHEMA3_COLUMNS else PRIOR_REVIEW
+    reviewed_before = found & ((m[[f"o_{c}" for c in prior]].fillna("") != "").any(axis=1)
                                | ~m["o_review_status"].fillna("").str.strip().isin(["", PENDING]))
     # Built before the checks: the notes a transfer writes must never already hold an explanation.
     notes = pd.Series([" | ".join(p for p in parts if p) for parts in zip(
@@ -232,7 +239,7 @@ def transfer(sheet: pd.DataFrame, sources: dict[str, tuple[pd.DataFrame, pd.Data
         return refusals, pd.DataFrame()
 
     out = m[[f"o_{c}" for c in columns]].set_axis(columns, axis=1)
-    out["annotator_1"], out["label_1"], out["uncertain"] = annotator, mine, unsure
+    out["annotator_1"], out["label_1"], out[uncertain_column(columns)] = annotator, mine, unsure
     out["notes"] = notes
     if has_explanation(out["notes"]).any():  # the refusal above makes this impossible
         raise ValueError("internal error: transfer notes would count as an adjudication explanation")
@@ -340,7 +347,7 @@ def _run_transfer(args) -> int:
             print(f"  - {r}", file=sys.stderr)
         return 1
 
-    unsure = out["uncertain"] == "yes"
+    unsure = out[uncertain_column(out.columns)] == "yes"
     origin = out["notes"].str.extract(r"^from ([^|]+?)(?: \||$)", expand=False)
     flagged = out["notes"].str.contains("UNRESOLVED DUPLICATE of", regex=False)
     print(f"Rows that pass every check: {len(out)}")

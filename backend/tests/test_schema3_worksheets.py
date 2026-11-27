@@ -19,7 +19,7 @@ from scripts.validate_dataset import DatasetReadError, load_dataset
 SDR = "SDR-SYN-0042"
 SOURCE_LABEL = "mixed"  # never used by the reviewers below, so any appearance is a leak
 UNREVIEWED = dict(annotator_1="", label_1="", annotator_2="", label_2="", adjudicator="", adjudicated_label="",
-                  review_status="pending", notes="")
+                  review_status="pending", notes="", uncertain_1="", uncertain_2="", uncertain_adj="")
 
 
 def setUpModule():
@@ -201,3 +201,95 @@ class LoadBatchTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UncertaintyFlowTests(Blind):
+    """Owner decisions 2026-11-27: uncertainty kept per person, five-category kappa, coordinator-only compare."""
+    A, B, C, COORD = "FICTIONAL-PERSON-01", "FICTIONAL-PERSON-02", "FICTIONAL-PERSON-03", "FICTIONAL-COORD-09"
+
+    def first_done(self):
+        return frame3(s3(1, annotator_1=self.A, label_1="positive", uncertain_1="no"),
+                      s3(2, annotator_1=self.A, label_1="", uncertain_1="yes"),
+                      s3(3, annotator_1=self.A, label_1="negative", uncertain_1="no"))
+
+    def both_done(self):
+        sheet = sr.build_sheet(self.first_done())
+        sheet["my_label"] = ["positive", "", "neutral"]
+        sheet["uncertain"] = ["no", "yes", "no"]
+        refusals, out = sr.transfer(sheet, self.first_done(), self.B, "s.csv")
+        self.assertEqual(refusals, [])
+        return out
+
+    def test_first_transfer_writes_uncertain_1(self):
+        tmp = data_tempdir()
+        self.addCleanup(tmp.cleanup)
+        d = Path(tmp.name)
+        frame3(s3(1), s3(2)).to_csv(d / "eval.csv", index=False)
+        sources = {"eval.csv": (audit.load_batch(d / "eval.csv"), load_dataset(d / "eval.csv"))}
+        sheet = ws.build_worksheet({"eval.csv": sources["eval.csv"][0]})
+        sheet["my_label"], sheet["uncertain"] = ["positive", ""], ["no", "yes"]
+        refusals, out = ws.transfer(sheet, sources, self.A)
+        self.assertEqual(refusals, [])
+        self.assertEqual(list(out.columns), SCHEMA3_COLUMNS)
+        self.assertEqual(out[["label_1", "uncertain_1", "uncertain_2", "uncertain_adj"]].values.tolist(),
+                         [["positive", "no", "", ""], ["", "yes", "", ""]])
+        # a record with any earlier review field, uncertain_2 or uncertain_adj included, is never overwritten
+        frame3(s3(1, uncertain_adj="no")).to_csv(d / "e2.csv", index=False)
+        src2 = {"e2.csv": (audit.load_batch(d / "e2.csv"), load_dataset(d / "e2.csv"))}
+        sheet2 = ws.build_worksheet({"e2.csv": src2["e2.csv"][0]}).assign(my_label="positive", uncertain="no")
+        self.assertIn("already has review data", " ".join(ws.transfer(sheet2, src2, self.A)[0]))
+
+    def test_second_transfer_keeps_each_persons_uncertainty(self):
+        out = self.both_done().set_index("comment_id")
+        self.assertEqual(out.loc["syn-0001", ["uncertain_1", "label_2", "uncertain_2"]].tolist(), ["no", "positive", "no"])
+        self.assertEqual(out.loc["syn-0002", ["uncertain_1", "label_2", "uncertain_2"]].tolist(), ["yes", "", "yes"])
+
+    def test_compare_is_coordinator_only_after_both_transfers_and_aggregate(self):
+        with self.assertRaisesRegex(DatasetReadError, "--coordinator"):
+            sr.compare(self.both_done())
+        for who in (self.A, self.B.lower()):
+            with self.assertRaisesRegex(DatasetReadError, "coordinator-only"):
+                sr.compare(self.both_done(), who)
+        with self.assertRaisesRegex(DatasetReadError, "after both transfers"):
+            sr.compare(self.first_done(), self.COORD)
+        result = sr.compare(self.both_done(), self.COORD)
+        self.assertEqual(result["kappa_records"], 3)
+        self.assertEqual(result["incomplete_pairs_excluded"], 0)
+        self.assertEqual(result["needs_adjudication"], 2)  # the uncertain pair and the disagreement
+        blob = repr(result)
+        for leak in ("syn-", "positive", "negative", "neutral", SOURCE_LABEL):
+            self.assertNotIn(leak, blob)
+        # CLI: the same refusal without --coordinator, and no ID in the printed report
+        tmp = data_tempdir()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / "w.csv"
+        self.both_done().to_csv(path, index=False)
+        log = io.StringIO()
+        with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
+            self.assertEqual(sr.main(["compare", str(path)]), 2)
+            self.assertEqual(sr.main(["compare", str(path), "--coordinator", self.COORD]), 0)
+        self.assertNotIn("syn-", log.getvalue())
+
+    def test_adjudicator_uncertainty_is_separate_and_never_changes_kappa(self):
+        from backend.app.services.annotation import agreement, assess
+        work = self.both_done()
+        conf = pd.DataFrame({"comment_id": work["comment_id"], "confirmed_language": "en"}, dtype=str)
+        refusals, sheet = adj.build_sheet(work, conf, seed=0, ids=["syn-0002", "syn-0003"])
+        self.assertEqual(refusals, [])  # an uncertain pair is unresolved, like a disagreement
+        sheet = sheet.set_index("comment_id")
+        sheet.loc["syn-0002", ["adjudicated_label", "uncertain", "adjudication_reason"]] = ["neutral", "yes", "x"]
+        sheet.loc["syn-0003", ["adjudicated_label", "uncertain", "adjudication_reason"]] = ["mixed", "no", "both"]
+        refusals, _ = adj.transfer(sheet.reset_index(), work, conf, self.C, ids=["syn-0002", "syn-0003"])
+        self.assertIn("uncertain=yes must leave adjudicated_label empty", " ".join(refusals))
+        sheet.loc["syn-0002", "adjudicated_label"] = ""
+        refusals, out = adj.transfer(sheet.reset_index(), work, conf, self.C, ids=["syn-0002", "syn-0003"])
+        self.assertEqual(refusals, [])
+        self.assertEqual(adj.verify(work, out, self.C, ["syn-0002", "syn-0003"]), [])
+        for col in ("label_1", "uncertain_1", "label_2", "uncertain_2"):
+            self.assertTrue(out[col].equals(work[col]), col)  # original responses never change
+        self.assertEqual(out.set_index("comment_id")["uncertain_adj"].tolist(), ["", "yes", "no"])
+        self.assertEqual(agreement(out), agreement(work))
+        unsure = out["comment_id"] == "syn-0002"
+        approved = out.assign(review_status=["pending", "approved", "pending"])
+        self.assertFalse(assess(approved)[0]["approved"][unsure].any())
+        self.assertIn("must be rejected", " ".join(p["problem"] for p in assess(approved)[1]))

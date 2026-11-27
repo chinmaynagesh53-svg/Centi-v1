@@ -12,7 +12,8 @@ Usage:
         [--write data/annotations/working/review_04_second_review.csv]
 
     # 3. Agreement and disagreement report for a working file (read-only)
-    python scripts/second_review.py compare data/annotations/working/review_04_second_review.csv
+    python scripts/second_review.py compare data/annotations/working/review_04_second_review.csv \
+        [--coordinator COORDINATOR_ID]   # required, and aggregate output only, for a schema 3 file
 
 The worksheet holds source_file, comment_id, language and the text (copied exactly), plus the
 blank reviewer columns my_label, uncertain, review_notes. label_1, annotator_1, notes (which
@@ -29,7 +30,12 @@ annotator 2 is uncertain (it never clears annotator 1's uncertainty). review_sta
 adjudicator and adjudicated_label are never touched: nothing is approved or resolved, and
 disagreements stay for a person to adjudicate.
 
-`compare` prints counts, IDs and labels only, never text. Exit codes as review_worksheet.py.
+`compare` prints counts, IDs and labels only, never text. On a schema 3 file (independent evaluation) it is
+coordinator-only and aggregate-only: it needs --coordinator ID, an ID that is neither annotator; it refuses while any
+non-rejected, privacy-cleared record lacks either annotator's response; and it prints only the five-category
+pre-adjudication kappa, its record count, the incomplete pairs left out and the number needing adjudication, never an
+ID or a per-record label. In schema 3, transfer writes annotator 2's own uncertainty to uncertain_2 (yes or no).
+Exit codes as review_worksheet.py.
 """
 
 from __future__ import annotations
@@ -44,8 +50,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))  # make `backend` and `scripts` importable
 
 from backend.app.services.annotation import (  # noqa: E402
-    ANNOTATION_SCHEMA_3, EXPLANATION_MARKER, PRIVACY_CLEARED_VALUES, REJECTED, assess, bad_schema3_notes,
-    has_explanation, require_schema3_notes, schema_of,
+    ANNOTATION_SCHEMA_3, EXPLANATION_MARKER, PRIVACY_CLEARED_VALUES, REJECTED, agreement, assess, bad_schema3_notes,
+    has_explanation, require_schema3_notes, responses, schema_of,
 )
 from scripts.check_provenance import ORIGIN  # noqa: E402
 from scripts.consumed_registry import guarded_cli, load_checked  # noqa: E402
@@ -136,22 +142,52 @@ def transfer(sheet: pd.DataFrame, work: pd.DataFrame, annotator: str, sheet_name
     rows = pd.Index(o["index"].astype(int))
     out.loc[rows, "annotator_2"] = annotator.strip()
     out.loc[rows, "label_2"] = mine.to_numpy()
-    out.loc[rows, "uncertain"] = [("yes" if u == "yes" else prev) for u, prev in
-                                  zip(unsure, out.loc[rows, "uncertain"])]
+    if schema3:  # annotator 2's own uncertainty, stored apart from annotator 1's
+        out.loc[rows, "uncertain_2"] = unsure.to_numpy()
+    else:
+        out.loc[rows, "uncertain"] = [("yes" if u == "yes" else prev) for u, prev in
+                                      zip(unsure, out.loc[rows, "uncertain"])]
     out.loc[rows, "notes"] = [f"{prev} | {n}" if prev else n for prev, n in zip(out.loc[rows, "notes"], note)]
     if (has_explanation(out["notes"]) & ~has_explanation(work["notes"])).any():
         raise ValueError("internal error: transfer notes would count as an adjudication explanation")
     changed = [c for c in work.columns if not out[c].equals(work[c])]
-    if not set(changed) <= {"annotator_2", "label_2", "uncertain", "notes"}:
+    if not set(changed) <= {"annotator_2", "label_2", "uncertain_2" if schema3 else "uncertain", "notes"}:
         raise ValueError(f"internal error: transfer would change {changed}")
     if (assess(out)[0]["approved"] & ~assess(work)[0]["approved"]).any():
         raise ValueError("internal error: transfer would approve records")
     return [], out
 
 
-def compare(work: pd.DataFrame) -> dict:
+def compare_schema3(work: pd.DataFrame, coordinator: str | None) -> dict:
+    """Schema 3: aggregate counts only, for a coordinator who is neither annotator, after both transfers.
+
+    Refuses (DatasetReadError) without a coordinator ID distinct from every annotator_1/annotator_2, or while any
+    non-rejected, privacy-cleared record lacks a valid response from either annotator. Never returns an ID or a
+    per-record label: the five-category kappa (annotation.agreement) and counts.
+    """
+    who = (coordinator or "").strip().casefold()
+    annotators = set(pd.concat([work["annotator_1"], work["annotator_2"]]).str.strip().str.casefold()) - {""}
+    if not who:
+        raise DatasetReadError("schema 3 compare needs --coordinator (the coordinator's ID; never an annotator)")
+    if who in annotators:
+        raise DatasetReadError("schema 3 compare is coordinator-only: the coordinator must not be an annotator")
+    todo = (work["review_status"].str.strip() != REJECTED) & privacy_cleared(work)
+    waiting = todo & ((responses(work, "1") == "") | (responses(work, "2") == ""))
+    if waiting.any():
+        raise DatasetReadError(f"schema 3 compare runs only after both transfers: {int(waiting.sum())} record(s) "
+                               "still lack an annotator response")
+    state, _ = assess(work)
+    k = agreement(work)
+    return {"pre_adjudication_kappa_5_categories": None if k["value"] is None else round(k["value"], 4),
+            "kappa_records": k["records"], "incomplete_pairs_excluded": k["incomplete_pairs"],
+            "needs_adjudication": int(state["disagreement"].sum())}
+
+
+def compare(work: pd.DataFrame, coordinator: str | None = None) -> dict:
     """Agreement between label_1 and label_2 where two different annotators labelled (no text)."""
     work = _working(work)
+    if schema_of(work.columns) == ANNOTATION_SCHEMA_3:
+        return compare_schema3(work, coordinator)
     state, _ = assess(work)
     both = state["double_reviewed"]
     l1, l2 = work["label_1"].str.strip()[both], work["label_2"].str.strip()[both]
@@ -189,7 +225,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--annotator", help="transfer: the second annotator's ID (required)")
     parser.add_argument("--write", type=Path, metavar="OUTPUT", help="transfer: create this new working file")
     parser.add_argument("--language", choices=SUPPORTED_LANGUAGES, help="create: only this language's records")
+    parser.add_argument("--coordinator", help="compare, schema 3 only: the coordinator's ID (never an annotator)")
     args = parser.parse_args(argv)
+    if args.mode != "compare" and args.coordinator is not None:
+        parser.error("--coordinator only applies to compare")
     if len(args.files) != (1 if args.mode == "compare" else 2):
         parser.error("compare takes WORKING; create and transfer take WORKSHEET WORKING")
     if args.mode != "transfer" and (args.annotator is not None or args.write):
@@ -205,7 +244,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
     try:
         if args.mode == "compare":
-            result = compare(load_checked(args.files[0]))
+            result = compare(load_checked(args.files[0]), args.coordinator)
         elif args.mode == "create":
             work = _working(load_checked(args.files[1]))
             sheet = build_sheet(work, args.language)
@@ -225,6 +264,8 @@ def main(argv: list[str] | None = None) -> int:
         for key, value in result.items():
             if key != "disagreements":
                 print(f"{key}: {value}")
+        if "disagreements" not in result:  # schema 3: aggregate only, no IDs or per-record labels
+            return 0
         print("\nDisagreements (neither label wins automatically; adjudicate with 'adjudication: <reason>'):")
         print("\n".join(f"  {d}" for d in result["disagreements"]) or "  none")
         return 0

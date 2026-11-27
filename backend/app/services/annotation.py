@@ -9,6 +9,7 @@ the canonical training CSV itself.
 from __future__ import annotations
 
 import re
+import warnings
 from datetime import date
 
 import pandas as pd
@@ -34,7 +35,12 @@ HISTORICAL_V1_COLUMNS = ANNOTATION_COLUMNS + ["permission_status"]
 ANNOTATION_SCHEMA_3 = "centi-annotation/3"
 SCHEMA3_SOURCE_COLUMNS = ["source_decision_record_id", "original_collection_date", "acquisition_date",
                           "source_sentiment_label"]
-SCHEMA3_COLUMNS = ANNOTATION_COLUMNS[:8] + SCHEMA3_SOURCE_COLUMNS + REVIEW_COLUMNS
+# Schema 3 stores each person's uncertainty separately (owner decisions 2026-11-27): an original annotator
+# response is a label with uncertain_n no, or no label with uncertain_n yes; uncertain_adj is the adjudicator's.
+SCHEMA3_REVIEW_COLUMNS = ["annotator_1", "label_1", "uncertain_1", "annotator_2", "label_2", "uncertain_2",
+                          "adjudicator", "adjudicated_label", "uncertain_adj", "review_status", "notes"]
+SCHEMA3_UNCERTAIN_COLUMNS = ["uncertain_1", "uncertain_2", "uncertain_adj"]
+SCHEMA3_COLUMNS = ANNOTATION_COLUMNS[:8] + SCHEMA3_SOURCE_COLUMNS + SCHEMA3_REVIEW_COLUMNS
 # Never in an annotator or adjudicator worksheet. source_sentiment_label is never read as a label, anywhere.
 BLIND_EXCLUDED_COLUMNS = ["source_sentiment_label", "source_decision_record_id"]
 PRIVACY_CLEARED_VALUES = ["yes", "not_needed"]
@@ -53,6 +59,9 @@ TARGET_PER_CELL = 60  # initial collection target per language x label; not a gu
 
 ANONYMIZED_VALUES = ["yes", "not_needed", "no"]
 UNCERTAIN_VALUES = ["", "no", "yes"]
+# Pre-adjudication agreement categories (owner decision 2026-11-27): an uncertain response is its own category.
+UNCERTAIN = "uncertain"
+KAPPA_CATEGORIES = [*SENTIMENT_LABELS, UNCERTAIN]
 PENDING, APPROVED, APPROVED_SINGLE, REJECTED = "pending", "approved", "approved_single_review", "rejected"
 STATUS_VALUES = ["", PENDING, APPROVED, APPROVED_SINGLE, REJECTED]  # blank means pending
 
@@ -127,7 +136,8 @@ def assess(df: pd.DataFrame, today: date | None = None) -> tuple[pd.DataFrame, l
     normalised `status`. Review counts skip rows with an invalid status or language. A record is `approved` only if it is
     marked approved AND passes every check, so pending, rejected, uncertain or
     conflicting records are never counted as training examples. Issues identify records
-    by comment_id (or CSV line), never by text.
+    by comment_id (or CSV line), never by text. In schema 3, double_reviewed means two valid original responses
+    (a label, or uncertain) and disagreement means the pair needs adjudication (responses differ or are uncertain).
     """
     schema3 = schema_of(df.columns) == ANNOTATION_SCHEMA_3
     if not schema3:
@@ -140,7 +150,8 @@ def assess(df: pd.DataFrame, today: date | None = None) -> tuple[pd.DataFrame, l
     if not isinstance(df.index, pd.RangeIndex) or df.index.start != 0:
         df = df.reset_index(drop=True)  # issue line numbers assume CSV order
     today = today or date.today()
-    v = {c: df[c].str.strip() for c in ANNOTATION_COLUMNS if c != "text"}
+    columns = SCHEMA3_COLUMNS if schema3 else ANNOTATION_COLUMNS
+    v = {c: df[c].str.strip() for c in columns if c not in ("text", "source_sentiment_label")}
     status = v["review_status"].replace("", PENDING)
     active = status != REJECTED
     problems: dict[int, list[str]] = {i: [] for i in df.index}
@@ -162,8 +173,8 @@ def assess(df: pd.DataFrame, today: date | None = None) -> tuple[pd.DataFrame, l
     one_of = lambda allowed: "use one of: " + ", ".join(a for a in allowed if a)  # noqa: E731
     for col in ("label_1", "label_2", "adjudicated_label"):
         flag(active & (v[col] != "") & ~v[col].isin(SENTIMENT_LABELS), f"invalid {col} ({one_of(SENTIMENT_LABELS)})")
-    for col, allowed in (("uncertain", UNCERTAIN_VALUES), ("review_status", STATUS_VALUES),
-                         ("anonymized", ANONYMIZED_VALUES)):
+    for col, allowed in ([(c, UNCERTAIN_VALUES) for c in (SCHEMA3_UNCERTAIN_COLUMNS if schema3 else ["uncertain"])]
+                         + [("review_status", STATUS_VALUES), ("anonymized", ANONYMIZED_VALUES)]):
         flag((v[col] == "") & ~v[col].isin(allowed), f"missing {col} ({one_of(allowed)})")
         flag((v[col] != "") & ~v[col].isin(allowed), f"invalid {col} ({one_of(allowed)})")
 
@@ -182,7 +193,8 @@ def assess(df: pd.DataFrame, today: date | None = None) -> tuple[pd.DataFrame, l
             bad = when.isna() & ~(raw == "unknown") if unknown_ok else when.isna()
             flag(active & bad, f"missing or invalid {col} (use YYYY-MM-DD{' or unknown' if unknown_ok else ''})")
             flag(active & (when > pd.Timestamp(today)), f"{col} is in the future")
-        labelled = (v["label_1"] != "") | (v["label_2"] != "") | (v["adjudicated_label"] != "")
+        labelled = ((v["label_1"] != "") | (v["label_2"] != "") | (v["adjudicated_label"] != "")
+                    | (v["uncertain_1"] == "yes") | (v["uncertain_2"] == "yes"))
         flag(active & labelled & ~v["anonymized"].isin(PRIVACY_CLEARED_VALUES),
              "labelled before privacy review was applied (anonymized must be yes or not_needed)")
 
@@ -192,11 +204,32 @@ def assess(df: pd.DataFrame, today: date | None = None) -> tuple[pd.DataFrame, l
         flag(active & (v[f"label_{n}"] != "") & (v[f"annotator_{n}"] == ""), f"label_{n} has no annotator_{n}")
     same_person = (v["annotator_1"] != "") & (v["annotator_1"].str.casefold() == v["annotator_2"].str.casefold())
     flag(active & (v["label_2"] != "") & same_person, "annotator_2 is the same person as annotator_1 (not independent)")
-    double = label_ok["label_1"] & label_ok["label_2"] & (v["annotator_2"] != "") & ~same_person
-    disagreement = double & (v["label_1"] != v["label_2"])
-    uncertain = v["uncertain"] == "yes"
+    if schema3:
+        # A valid original response is a label (uncertain_n not yes) or no label with uncertain_n yes. Responses
+        # are never changed by adjudication; an uncertain response needs adjudication like a disagreement does.
+        response = {n: responses(df, n) for n in ("1", "2")}
+        for n in ("1", "2"):
+            flag(active & (v[f"uncertain_{n}"] == "yes") & (v[f"label_{n}"] != ""),
+                 f"uncertain_{n}=yes must leave label_{n} empty")
+            flag(active & (v[f"annotator_{n}"] != "") & (v[f"label_{n}"] == "") & (v[f"uncertain_{n}"] != "yes"),
+                 f"annotator_{n} gave no label_{n} and uncertain_{n} is not yes")
+            flag(active & (v[f"uncertain_{n}"] != "") & (v[f"annotator_{n}"] == ""),
+                 f"uncertain_{n} has no annotator_{n}")
+        flag(active & (v["uncertain_2"] == "yes") & same_person,
+             "annotator_2 is the same person as annotator_1 (not independent)")
+        double = (response["1"] != "") & (response["2"] != "") & ~same_person
+        disagreement = double & ((response["1"] != response["2"]) | (response["1"] == UNCERTAIN))
+        unsure_adj = v["uncertain_adj"] == "yes"
+        uncertain = (v["uncertain_1"] == "yes") | (v["uncertain_2"] == "yes") | unsure_adj
+        flag(active & (v["uncertain_adj"] != "") & (v["adjudicator"] == ""), "uncertain_adj has no adjudicator")
+        flag(active & unsure_adj & (v["adjudicated_label"] != ""), "uncertain_adj=yes must leave adjudicated_label empty")
+        flag(active & unsure_adj, "the adjudicator was uncertain; this record must be rejected")
+    else:
+        double = label_ok["label_1"] & label_ok["label_2"] & (v["annotator_2"] != "") & ~same_person
+        disagreement = double & (v["label_1"] != v["label_2"])
+        uncertain = v["uncertain"] == "yes"
+        flag(active & uncertain, "flagged uncertain; resolve before approval")
     flag(active & disagreement & ~label_ok["adjudicated_label"], "annotators disagree; needs adjudication")
-    flag(active & uncertain, "flagged uncertain; resolve before approval")
 
     # Adjudication must be explained whenever the final label is not simply the annotators' label.
     no_note = ~has_explanation(df["notes"])
@@ -220,6 +253,8 @@ def assess(df: pd.DataFrame, today: date | None = None) -> tuple[pd.DataFrame, l
          f"was uncertain and the resolution is explained in notes ('{EXPLANATION_MARKER} <reason>'))")
     flag((status == APPROVED_SINGLE) & ~label_ok["label_1"], f"'{APPROVED_SINGLE}' needs label_1")
     flag((status == APPROVED_SINGLE) & (v["label_2"] != ""), f"'{APPROVED_SINGLE}' has a label_2; use '{APPROVED}'")
+    if schema3:  # an uncertain second response is a full second review in schema 3
+        flag((status == APPROVED_SINGLE) & double, f"'{APPROVED_SINGLE}' has two independent responses; use '{APPROVED}'")
     # A second annotator looked but gave no label (uncertain): their doubt must not vanish silently.
     flag((status == APPROVED_SINGLE) & (v["annotator_2"] != "") & (v["label_2"] == "") & no_note,
          "second annotator reviewed this record but gave no label (uncertain); explain the resolution "
@@ -247,6 +282,39 @@ def assess(df: pd.DataFrame, today: date | None = None) -> tuple[pd.DataFrame, l
     issues = [{"record": v["comment_id"][i] or f"line {i + 2}", "problem": p}
               for i in df.index for p in problems[i]]
     return state, issues
+
+
+def responses(df: pd.DataFrame, n: str) -> pd.Series:
+    """Schema 3 annotator n's original response: a label, UNCERTAIN, or "" when there is no valid response."""
+    who, label, unsure = (df[c].str.strip() for c in (f"annotator_{n}", f"label_{n}", f"uncertain_{n}"))
+    out = pd.Series("", index=df.index)
+    out[(who != "") & label.isin(SENTIMENT_LABELS) & (unsure != "yes")] = label
+    out[(who != "") & (label == "") & (unsure == "yes")] = UNCERTAIN
+    return out
+
+
+def agreement(df: pd.DataFrame) -> dict:
+    """Pre-adjudication Cohen's kappa of a schema 3 file over KAPPA_CATEGORIES (owner decisions 2026-11-27).
+
+    Population: every record with two valid original responses from two different annotators, whatever its
+    review_status (records rejected later stay in), before adjudication and quota selection. Adjudication fields are
+    never read. Records with exactly one valid response, or two from the same person, are counted as incomplete pairs
+    and left out. Returns {"value": kappa or None if undefined, "records": n, "incomplete_pairs": n}. Counts only.
+    """
+    if schema_of(df.columns) != ANNOTATION_SCHEMA_3:
+        raise AnnotationFileError(f"agreement() needs a {ANNOTATION_SCHEMA_3} file")
+    r1, r2 = responses(df, "1"), responses(df, "2")
+    a1, a2 = (df[c].str.strip().str.casefold() for c in ("annotator_1", "annotator_2"))
+    pair = (r1 != "") & (r2 != "") & (a1 != a2)
+    incomplete = ((r1 != "") | (r2 != "")) & ~pair
+    value = None
+    if pair.any():
+        from sklearn.metrics import cohen_kappa_score  # lazy: the API never needs it
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # one category only: kappa is undefined (nan)
+            k = float(cohen_kappa_score(r1[pair], r2[pair], labels=KAPPA_CATEGORIES))
+        value = None if k != k else k
+    return {"value": value, "records": int(pair.sum()), "incomplete_pairs": int(incomplete.sum())}
 
 
 def progress(df: pd.DataFrame, target: int = TARGET_PER_CELL, today: date | None = None) -> dict:

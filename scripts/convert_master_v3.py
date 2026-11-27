@@ -33,7 +33,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))  # make `backend` and `scripts` importable
 
 from backend.app.services.annotation import (  # noqa: E402
-    ANNOTATION_SCHEMA_3, DATA_USE_NOTICE, PENDING, REVIEW_COLUMNS, SCHEMA3_COLUMNS, AnnotationFileError, assess,
+    ANNOTATION_SCHEMA_3, DATA_USE_NOTICE, PENDING, SCHEMA3_COLUMNS, SCHEMA3_REVIEW_COLUMNS, AnnotationFileError, assess,
     schema_of,
 )
 from scripts import consumed_registry as cr  # noqa: E402
@@ -86,7 +86,7 @@ def convert(master: pd.DataFrame, sdr_dir: Path) -> tuple[pd.DataFrame, dict[str
     out = rows.rename(columns=RENAMED)[["comment_id", "text", "source_category", *COPIED]].assign(
         anonymized=rows["privacy_review_status"].map(ANONYMIZED),
         collection_method=rows["source_decision_record_id"].map(methods),
-        **{**dict.fromkeys(REVIEW_COLUMNS, ""), "review_status": PENDING})[SCHEMA3_COLUMNS]
+        **{**dict.fromkeys(SCHEMA3_REVIEW_COLUMNS, ""), "review_status": PENDING})[SCHEMA3_COLUMNS]
     counts = {"read": len(master), "converted": len(out),
               **{s: int((privacy == s).sum()) for s in SKIPPED}}
     return out, counts, sdr_ids

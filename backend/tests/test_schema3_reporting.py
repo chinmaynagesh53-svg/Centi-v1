@@ -24,7 +24,8 @@ def setUpModule():
 def schema3(df, source_label="SYN-SOURCE-LABEL-A"):
     """The same records as a schema 3 working file."""
     return df.assign(source_decision_record_id="SDR-SYNTHETIC-01", original_collection_date="2026-10-01",
-                     acquisition_date="2026-11-01", source_sentiment_label=source_label)[SCHEMA3_COLUMNS]
+                     acquisition_date="2026-11-01", source_sentiment_label=source_label,
+                     uncertain_1=df["uncertain"], uncertain_2="", uncertain_adj="")[SCHEMA3_COLUMNS]
 
 
 def small():

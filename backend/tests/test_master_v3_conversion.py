@@ -77,8 +77,8 @@ class ConvertTests(unittest.TestCase):
             self.assertEqual(row[col], m[col], col)
         self.assertEqual(set(out["collection_method"]), {"platform export"})
         self.assertEqual(set(out["review_status"]), {"pending"})
-        for col in ("annotator_1", "label_1", "annotator_2", "label_2", "uncertain", "adjudicator",
-                    "adjudicated_label", "notes"):
+        for col in ("annotator_1", "label_1", "uncertain_1", "annotator_2", "label_2", "uncertain_2",
+                    "adjudicator", "adjudicated_label", "uncertain_adj", "notes"):
             self.assertEqual(set(out[col]), {""}, col)
         self.assertEqual(schema_of(out.columns), ANNOTATION_SCHEMA_3)
         assess(out)  # no AnnotationFileError

@@ -11,11 +11,7 @@ before the stop point. Selection reads release and annotation state only (D3). s
 
 from __future__ import annotations
 
-import math
-import warnings
-
 import pandas as pd
-from sklearn.metrics import cohen_kappa_score
 
 from backend.app.services.annotation import REJECTED, assess, export_canonical
 from scripts.convert_master_v3 import MASTER_V3_COLUMNS
@@ -25,6 +21,9 @@ from scripts.validate_dataset import SENTIMENT_LABELS
 CUTOFF = "2019-01-01"  # operational XLM-R cutoff (protocol section 2): collection_date must be this or later
 DEFAULT_QUOTA, MIN_QUOTA = 100, 60  # per label; below 100 only with a recorded owner decision (P-f)
 MIN_KAPPA = 0.70  # P-c: pre-adjudication Cohen's kappa
+# Master columns 16-27 (annotator_1_ref .. final_gold_label) stay blank: the working file is the sole authoritative
+# annotation decision record (Option A, owner decision 2026-11-27). Nothing back-fills or synchronises them.
+MASTER_REVIEW_COLUMNS = MASTER_V3_COLUMNS[15:27]
 DUPLICATE_STATUSES = {"exact_duplicate": "final", "near_duplicate_held": "wait", "pending": "wait",
                       "clear": "go", "near_duplicate_cleared": "go"}
 PRIVACY_STATUSES = {"pending", "cleared", "anonymized", "excluded"}
@@ -62,23 +61,14 @@ def match_masters(log_rows: list[list[str]], masters: list[pd.DataFrame]) -> dic
             raise ValueError("a master's source_decision_record_id differs from its staging-log entry")
         if any(text_sha256(t) != h for t, h in zip(m["comment_text"], m["text_sha256"])):
             raise ValueError("text_sha256 does not match comment_text in a master file")
+        if (m[MASTER_REVIEW_COLUMNS].fillna("").astype(str).apply(lambda c: c.str.strip()) != "").any().any():
+            raise ValueError("a master has a value in columns 16-27 (annotator_1_ref .. final_gold_label); they must "
+                             "stay blank: the working file is the sole authoritative annotation record")
         if not m["duplicate_screen_status"].isin(list(DUPLICATE_STATUSES)).all() \
                 or not m["privacy_review_status"].isin(list(PRIVACY_STATUSES)).all():
             raise ValueError("a master has an unknown duplicate_screen_status or privacy_review_status value")
         rows.update({r.record_id: r for _, r in m.iterrows()})
     return rows
-
-
-def kappa(work: pd.DataFrame) -> tuple[float | None, int]:
-    """(pre-adjudication Cohen's kappa between label_1 and label_2, records) over every record with both set."""
-    l1, l2 = work["label_1"].str.strip(), work["label_2"].str.strip()
-    both = (l1 != "") & (l2 != "")
-    if not both.any():
-        return None, 0
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")  # undefined kappa (one class only) is nan, refused by the caller
-        value = float(cohen_kappa_score(l1[both], l2[both]))
-    return (None if math.isnan(value) else value), int(both.sum())
 
 
 def select(work: pd.DataFrame, log_rows: list[list[str]], masters: list[pd.DataFrame], quota: int) -> dict:

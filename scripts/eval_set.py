@@ -47,7 +47,10 @@ Schema 3 freeze (P6; scripts/eval_selection.py) freezes a whole staged evaluatio
 worksheet order) up to the first record that is not final (C1, C2, D1); rejected, privacy-excluded, exact-duplicate
 and pre-2019 candidates are listed with their reason; each label's quota (100, or 60-99 with --quota-decision, an
 owner decision file, P-f) is filled in that order and later candidates are over_quota. It refuses, writing nothing,
-unless every quota is filled and the pre-adjudication Cohen's kappa is at least 0.70 (P-c). The manifest also records
+unless every quota is filled and the pre-adjudication Cohen's kappa is at least 0.70 (P-c): five categories (the four
+labels and uncertain) over every record with two valid original responses, rejected ones included, before adjudication
+and selection (annotation.agreement); incomplete pairs are counted and left out. Every --master must leave columns
+16-27 blank: the working file is the sole authoritative annotation record. The manifest also records
 the rule, quota, cutoff, stop point, exclusions, kappa, and the SHA-256 of the P5 file, staging log and masters, and
 per contributing source its record ID, file SHA-256 and usage-terms line. It never writes to its inputs (D3), and
 refuses if any of them changes before the set is published.
@@ -71,7 +74,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))  # make `backend` and `scripts` importable
 
 from backend.app.services.annotation import (  # noqa: E402
-    ANNOTATION_SCHEMA, ANNOTATION_SCHEMA_3, DATA_USE_NOTICE, REJECTED, assess, export_canonical, schema_of,
+    ANNOTATION_SCHEMA, ANNOTATION_SCHEMA_3, DATA_USE_NOTICE, REJECTED, agreement, assess, export_canonical,
+    schema_of,
 )
 from scripts import eval_selection as sel  # noqa: E402
 from scripts.stage_eval_source import read_log  # noqa: E402
@@ -206,9 +210,10 @@ def freeze_schema3(work: pd.DataFrame, source: Path, staging_log: Path, masters:
             cr.require_clean(m["record_id"], m["comment_text"])
         frames.append(m)
         hashes.append({"path": str(path), "sha256": cr.sha256(data)})
-    value, n = sel.kappa(work)
-    if value is None or value < sel.MIN_KAPPA:
-        raise ValueError(f"pre-adjudication Cohen's kappa {value} over {n} record(s) is below {sel.MIN_KAPPA} or "
+    kappa = agreement(work)  # five categories, before adjudication and selection; incomplete pairs left out
+    if kappa["value"] is None or kappa["value"] < sel.MIN_KAPPA:
+        raise ValueError(f"pre-adjudication Cohen's kappa {kappa['value']} over {kappa['records']} record(s) "
+                         f"({kappa['incomplete_pairs']} incomplete pair(s) left out) is below {sel.MIN_KAPPA} or "
                          "undefined: the set is not frozen (P-c)")
     s = sel.select(work, log_rows, frames, quota)
     if not s["ready"]:
@@ -235,7 +240,7 @@ def freeze_schema3(work: pd.DataFrame, source: Path, staging_log: Path, masters:
                       {"path": str(quota_decision), "sha256": _sha(quota_decision)},
                       "cutoff": sel.CUTOFF, "stop_position": s["stop_position"],
                       "excluded": s["excluded"], "over_quota": s["over_quota"]},
-        "kappa": {"value": value, "records": n},
+        "kappa": kappa,
         "preregistration": {"path": str(preregistration), "sha256": _sha(preregistration)},
         "staging_log": {"path": str(staging_log), "sha256": cr.sha256(log_raw)},
         "masters": hashes,
@@ -459,7 +464,8 @@ def _freeze(args, languages) -> int:
         print(f"Frozen {len(test)} records (en; schema 3; quota {sl['quota']} per label) in {args.out}\n"
               f"  evaluation set by label: {d['evaluation_set']['sentiment']}\n"
               f"  excluded by reason: {reasons}\n  over quota: {len(sl['over_quota'])}\n"
-              f"  pre-adjudication kappa: {k['value']:.3f} over {k['records']} records\n{DATA_USE_NOTICE}")
+              f"  pre-adjudication kappa (5 categories): {k['value']:.3f} over {k['records']} records; "
+              f"incomplete pairs left out: {k['incomplete_pairs']}\n{DATA_USE_NOTICE}")
         print("\n".join(x["usage_terms"] for x in manifest["sources"]))
         return 0
     print(f"Frozen {len(test)} records ({', '.join(languages)}; seed {DEFAULT_SEED}) in {args.out}\n"

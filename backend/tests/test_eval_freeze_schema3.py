@@ -46,7 +46,8 @@ def build(rows_per_source=(130, 130), master=None, work=None, absent=(), source_
             if rid not in absent:
                 w = record(0, comment_id=rid, text=text, label_1=lb, label_2=lb, adjudicated_label=lb)
                 w.update(source_decision_record_id=sdr, original_collection_date="unknown",
-                         acquisition_date="2026-11-01", source_sentiment_label=source_label)
+                         acquisition_date="2026-11-01", source_sentiment_label=source_label,
+                         uncertain_1="no", uncertain_2="no", uncertain_adj="")
                 w.update(work.get(rid, {}))
                 working.append(w)
         masters.append(pd.DataFrame(mrows, columns=MASTER_V3_COLUMNS, dtype=str))
@@ -111,7 +112,7 @@ class Schema3Freeze(unittest.TestCase):
         self.assertEqual(m["preregistration"]["sha256"], es._sha(self.dir / "p5.md"))
         self.assertEqual(m["staging_log"]["sha256"], es._sha(files[1]))
         self.assertEqual([x["sha256"] for x in m["masters"]], [es._sha(p) for p in files[2]])
-        self.assertEqual(m["kappa"], {"value": 1.0, "records": 260})
+        self.assertEqual(m["kappa"], {"value": 1.0, "records": 260, "incomplete_pairs": 0})
         self.assertEqual(m["annotation_schema"], "centi-annotation/3")
         self.assertEqual([(s["source_decision_record_id"], s["staging_position"], s["usage_terms"]) for s in m["sources"]],
                          [(sdr, i, f"Usage terms recorded in {sdr}; this is not a claim of permission.")
@@ -250,6 +251,33 @@ class Schema3Freeze(unittest.TestCase):
             self.select((log, masters, extra.reset_index(drop=True)))
         with self.assertRaisesRegex(ValueError, "unknown duplicate_screen_status"):
             self.select(build(master={"SYNA-000001": {"duplicate_screen_status": "maybe"}}))
+
+    def test_master_review_columns_must_stay_blank(self):
+        # Option A: the working file is the sole annotation record; master columns 16-27 are never filled.
+        from scripts.eval_selection import MASTER_REVIEW_COLUMNS
+        self.assertEqual((MASTER_REVIEW_COLUMNS[0], MASTER_REVIEW_COLUMNS[-1], len(MASTER_REVIEW_COLUMNS)),
+                         ("annotator_1_ref", "final_gold_label", 12))
+        for col in MASTER_REVIEW_COLUMNS:
+            with self.assertRaisesRegex(ValueError, "columns 16-27"):
+                self.select(build(master={"SYNB-000130": {col: "positive"}}))
+        code, _, err = self.run_main(self.args(self.save(*build(master={"SYNA-000001": {"final_gold_label": "x"}}))))
+        self.assertEqual(code, 1)
+        self.assertIn("columns 16-27", err)
+        self.assertNothingWritten()
+
+    def test_kappa_population_uses_original_responses_only(self):
+        # Uncertain responses are a fifth category; rejected records stay in; adjudication is never read;
+        # incomplete pairs are counted and left out.
+        unsure = {f"SYNA-{r:06d}": {"label_1": "", "uncertain_1": "yes", "label_2": "", "uncertain_2": "yes",
+                                    "review_status": "rejected", "adjudicated_label": "", "uncertain_adj": "yes"}
+                  for r in range(1, 11)}
+        one = {"SYNB-000130": {"label_2": "", "uncertain_2": "", "annotator_2": ""}}
+        _, m = self.select(build(work={**unsure, **one}))
+        self.assertEqual((m["kappa"]["records"], m["kappa"]["incomplete_pairs"]), (259, 1))
+        self.assertEqual(m["kappa"]["value"], 1.0)
+        split = {f"SYNA-{r:06d}": {"label_2": "", "uncertain_2": "yes"} for r in range(1, 81)}
+        with self.assertRaisesRegex(ValueError, "P-c"):  # uncertain vs a label is a disagreement
+            self.select(build(work=split))
 
     def test_cli_refuses_schema3_without_its_options(self):
         files = self.save(*build())

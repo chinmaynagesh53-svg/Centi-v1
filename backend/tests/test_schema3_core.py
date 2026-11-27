@@ -15,8 +15,8 @@ TODAY = date(2026, 11, 16)
 # Copied from docs/evaluation/templates/annotation_schema3_template.csv; written out so a schema change fails here.
 TEMPLATE3_HEADER = ("comment_id,text,language,source_category,collection_date,source_reference,anonymized,"
                     "collection_method,source_decision_record_id,original_collection_date,acquisition_date,"
-                    "source_sentiment_label,annotator_1,label_1,annotator_2,label_2,uncertain,adjudicator,"
-                    "adjudicated_label,review_status,notes")
+                    "source_sentiment_label,annotator_1,label_1,uncertain_1,annotator_2,label_2,uncertain_2,adjudicator,"
+                    "adjudicated_label,uncertain_adj,review_status,notes")
 
 
 def setUpModule():
@@ -46,7 +46,7 @@ def problems(df) -> list[str]:
 class Schema3DefinitionTests(unittest.TestCase):
     def test_columns_match_the_approved_blank_template(self):
         self.assertEqual(TEMPLATE3_HEADER.split(","), SCHEMA3_COLUMNS)
-        self.assertEqual(len(SCHEMA3_COLUMNS), 21)
+        self.assertEqual(len(SCHEMA3_COLUMNS), 23)
 
     def test_schema_detection_is_by_exact_column_set(self):
         self.assertEqual(schema_of(ANNOTATION_COLUMNS), ANNOTATION_SCHEMA)
@@ -67,7 +67,7 @@ class Schema3AssessTests(unittest.TestCase):
 
     def test_partial_schema3_columns_still_refused(self):
         df = frame(row(1)).drop(columns=["acquisition_date"])
-        with self.assertRaisesRegex(AnnotationFileError, "unexpected column"):
+        with self.assertRaisesRegex(AnnotationFileError, "unexpected column|Missing annotation column"):
             assess(df, TODAY)
 
     def test_source_fields_are_checked(self):
@@ -126,3 +126,51 @@ class Schema2UnchangedTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Schema3Uncertainty(unittest.TestCase):
+    """uncertain_1 / uncertain_2 / uncertain_adj (owner decisions 2026-11-27)."""
+
+    def test_uncertain_response_is_a_review_that_needs_adjudication(self):
+        unsure = dict(label_2="", uncertain_2="yes", adjudicated_label="")
+        state, issues = assess(frame(row(1, review_status="", **unsure)), TODAY)
+        self.assertTrue(state["double_reviewed"][0])
+        self.assertTrue(state["disagreement"][0])
+        self.assertIn("annotators disagree; needs adjudication", [i["problem"] for i in issues])
+        done = row(1, **{**unsure, "adjudicated_label": "neutral", "notes": "adjudication: no opinion"})
+        self.assertTrue(assess(frame(done), TODAY)[0]["approved"][0])  # two responses, explained
+        self.assertTrue(assess(frame({**done, "uncertain_1": "yes", "label_1": ""}), TODAY)[0]["approved"][0])
+        self.assertIn("has two independent responses",
+                      " ".join(problems(frame({**done, "review_status": "approved_single_review"}))))
+
+    def test_malformed_responses_are_flagged(self):
+        found = " ".join(problems(frame(row(1, uncertain_1="yes"), row(2, label_2=""),
+                                        row(3, annotator_2="", label_2="", uncertain_2="no"),
+                                        row(4, uncertain_1="maybe"))))
+        for msg in ("uncertain_1=yes must leave label_1 empty", "annotator_2 gave no label_2",
+                    "uncertain_2 has no annotator_2", "invalid uncertain_1"):
+            self.assertIn(msg, found)
+
+    def test_adjudicator_uncertain_is_never_approved(self):
+        r = row(1, uncertain_adj="yes", adjudicated_label="")
+        self.assertFalse(assess(frame(r), TODAY)[0]["approved"][0])
+        self.assertIn("this record must be rejected", " ".join(problems(frame(r))))
+        self.assertEqual(problems(frame({**r, "review_status": "rejected"})), [])
+        self.assertIn("uncertain_adj=yes must leave adjudicated_label empty",
+                      " ".join(problems(frame(row(1, uncertain_adj="yes")))))
+
+    def test_agreement_population_and_categories(self):
+        from backend.app.services.annotation import KAPPA_CATEGORIES, agreement
+        self.assertEqual(KAPPA_CATEGORIES, ["positive", "negative", "neutral", "mixed", "uncertain"])
+        df = frame(row(1), row(2, label_1="negative", label_2="negative", review_status="rejected"),
+                   row(3, label_1="", uncertain_1="yes", label_2="", uncertain_2="yes"),
+                   row(4, label_2="", annotator_2=""),                  # incomplete pair
+                   row(5, annotator_2="ANN-A"),                         # same person: incomplete
+                   row(6, annotator_1="", label_1="", annotator_2="", label_2=""))  # no response at all
+        k = agreement(df)
+        self.assertEqual((k["value"], k["records"], k["incomplete_pairs"]), (1.0, 3, 2))
+        adjudicated = df.assign(adjudicated_label="mixed", uncertain_adj="yes", adjudicator="adj-x")
+        self.assertEqual(agreement(adjudicated), k)  # adjudication never read
+        self.assertIsNone(agreement(frame(row(1)))["value"])  # one category: undefined
+        with self.assertRaises(AnnotationFileError):
+            agreement(pd.DataFrame(columns=ANNOTATION_COLUMNS))
