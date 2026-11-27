@@ -40,6 +40,17 @@ copy docs\templates\annotation_template_v2.csv data\annotations\annotations.csv
 
 **Schema 3 (defined 2026-11-23, independent evaluation sources only).** `centi-annotation/3` is schema 2 plus four columns: `source_decision_record_id`, `original_collection_date`, `acquisition_date` and `source_sentiment_label` ([definition](evaluation/v1_en_dataset_readiness_checklist.md), section 4). **No tool reads it yet.** Every tool refuses it until the approved change P8 exists ([protocol](evaluation/v1_en_fresh_independent_evaluation_protocol.md) §11). Schema 2 stays the format for all training annotation.
 
+**Schema 3 update (owner decisions, 2026-11-27; code not yet committed).** The paragraph above describes 2026-11-23: the tools now read schema 3 (P8).
+
+- **Columns.** Schema 3 has 23 columns. Its single `uncertain` column became `uncertain_1`, `uncertain_2` and `uncertain_adj`, one for each annotator and one for the adjudicator ([definition](evaluation/v1_en_dataset_readiness_checklist.md), section 4). Schema 2 is unchanged. For an evaluation source:
+  1. **The working file is the sole authoritative annotation decision record.**
+  2. The master file's review columns 16–27 (`annotator_1_ref` … `final_gold_label`) **remain blank**.
+  3. Review decisions are **never back-filled or synchronised** into the master file. `eval_set.py freeze` refuses a master in which any of those columns holds a value.
+  4. The freeze manifest records the working file's SHA-256 (`source.sha256`).
+  5. The pre-adjudication kappa comes from the two annotators' **original independent responses**, before adjudication and quota selection. It uses five categories (the four labels and `uncertain`) and counts every record with two valid responses, rejected ones included. Incomplete pairs are reported separately and left out.
+  6. An adjudicator's uncertainty (`uncertain_adj`) never changes the original responses or the kappa population. A record the adjudicator is uncertain about is rejected.
+- **Tool restrictions.** Comparing the first review with source labels is disabled for evaluation sources. `second_review.py compare` is coordinator-only, runs only after both transfers, and prints totals only (section 22). The independent-review route (`independent_review.py`) refuses schema 3.
+
 Keep **one** working file for the whole dataset. Back it up regularly to private storage, never to the Git repository, a public cloud folder or a chat tool.
 
 ## 3. The working file, column by column
@@ -80,9 +91,9 @@ All labels and codes are lowercase, exactly as written above. The tools reject a
 
 ## 4. Getting suitable comments
 
-**Good sources** are comments you are allowed to use: your organisation's own customer feedback (if its privacy terms allow this use), datasets whose licence allows model training, or comments written for the project by volunteers who agreed to it.
+**Sources** are real comments: your organisation's own customer feedback (if its privacy terms allow this use), published datasets, or comments written for the project by volunteers who agreed to it.
 
-**Do not assume permission.** A comment being publicly visible on a website does **not** mean you may copy it into a training set. Platform terms, copyright and privacy law may forbid it. The tools do not record or check permission, so being accepted by a tool is never evidence of it. For project data collected so far: *permission not obtained; used under the project owner's accepted risk for non-commercial education*. Do not redistribute the data or models trained on it.
+**Permission is not an eligibility gate, and it is not granted.** Dataset permission, licence verification, copyright clearance and redistribution permission are not eligibility requirements for any Centi dataset. Unresolved questions about them do not block collection, annotation or evaluation ([decision of 2026-11-27](decisions/dataset_permission_not_eligibility_gate.md)). This claims nothing: no dataset is described as cleared, licensed, permitted or redistributable. The tools do not record or check permission, so being accepted by a tool is never evidence of it. For project data collected so far: *permission not obtained; used under the project owner's accepted risk for non-commercial education*. Do not redistribute the data or models trained on it.
 
 **Personal information.** Before a comment enters the working file, replace names, e-mail addresses, phone numbers, order numbers, addresses and similar details with a placeholder such as `[NAME]`, `[EMAIL]` or `[PHONE]`, and set `anonymized` to `yes`. This is the **only** change ever made to a comment. If a comment cannot be understood without its personal details, leave it out. Do not collect anything about the writer (name, age, location, profile) that the comment itself does not need.
 
@@ -465,6 +476,12 @@ Only a **different person** can produce `approved`. The tools check that annotat
    ```text
    .venv\Scripts\python.exe scripts\second_review.py compare data\annotations\working\review_04_second_review.csv
    ```
+
+   **Schema 3 (evaluation sources, 2026-11-27):**
+   - The transfer writes annotator 2's own `uncertain_2` (`yes` or `no`) and never touches `uncertain_1`.
+   - `compare` needs `--coordinator COORDINATOR_ID`, an ID that is neither annotator.
+   - It refuses while any non-rejected, privacy-cleared record lacks either annotator's response.
+   - It prints only the five-category pre-adjudication kappa, the number of records it covers, the incomplete pairs left out and the number needing adjudication. It never prints an ID, a per-record label or the label table.
 
 5. **Adjudicate** each disagreement as in section 10, in a numbered copy (section 20, step 7), never in `review_04_second_review.csv` itself.
 

@@ -140,6 +140,44 @@ that.
 - No set exists, and nothing has been frozen or evaluated.
 - The frozen set's manifest must later record this P5 file's SHA-256. Any edit to the P5 file before then changes that
   hash and requires this record to be updated.
+- **Annotation decisions of 2026-11-27 and the deviation from the original P-c wording.** The owner decided the
+  following after P5 was approved. They were implemented in code that is **not yet committed**. The P5 file and every
+  earlier record are unchanged and stay as historical evidence.
+  1. Schema 3 (`centi-annotation/3`) keeps its identifier and grows from 21 to 23 columns. Its single `uncertain`
+     column is replaced by `uncertain_1`, `uncertain_2` and `uncertain_adj`, one for each person. Schemas 1 and 2 are
+     unchanged.
+  2. **Deviation from P-c.** P-c, as approved, says "pre-adjudication Cohen's kappa ≥ 0.70" and does not define its
+     categories or population. The code pinned in P5 computed it over `label_1` and `label_2` only. The kappa is now:
+     - computed over five categories: positive, negative, neutral, mixed and uncertain;
+     - computed over every record with two valid original responses from two different annotators, taken before
+       adjudication and before quota selection;
+     - inclusive of records that are later rejected;
+     - exclusive of incomplete pairs, which are reported separately as a count.
+
+     An adjudicator's uncertainty does not alter the original responses or the kappa. The 0.70 minimum is unchanged.
+  3. A record the adjudicator is uncertain about has no final label and must be rejected.
+  4. Comparing the first review with source labels stays disabled for evaluation sources. The second-review
+     comparison is limited to the coordinator, runs only after both transfers, and reports totals only, with no IDs
+     or per-record labels. The independent-review route stays prohibited for schema 3 and for this evaluation set.
+  5. **Option A.** The schema 3 working file is the sole authoritative record of annotation decisions.
+     - Master-file columns 16–27 (`annotator_1_ref` to `final_gold_label`) stay blank.
+     - Nothing back-fills or synchronises them.
+     - The freeze refuses a master in which any of them holds a value.
+     - The freeze manifest records the working file's SHA-256 (`source.sha256`).
+
+  These changes alter 7 of P5's 56 pinned code files:
+  - `backend/app/services/annotation.py`
+  - `scripts/eval_selection.py`
+  - `scripts/eval_set.py`
+  - `scripts/review_worksheet.py`
+  - `scripts/second_review.py`
+  - `scripts/adjudication.py`
+  - `scripts/convert_master_v3.py`
+
+  As a result, P5 no longer passes `check_code`. A superseding preregistration (`…_p5_preregistration_r1.json`) is
+  needed after these changes are committed. It will keep P5's candidate, run record, libraries, rules and W5
+  benchmark, and take its code manifest from the committed state. Annotation does not begin until the owner has
+  reviewed it.
 
 ## 9. Owner approval
 

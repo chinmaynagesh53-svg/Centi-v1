@@ -8,8 +8,8 @@
   two ever seem to differ, the labelling guide wins and the difference is reported to the owner.
 - Every record you see is real text under privacy controls. Project data collected so far is used as follows
   (*permission not obtained; used under the project owner's accepted risk for non-commercial
-  education*). Each source's usage terms are recorded in its source decision record; that is not a claim of
-  permission. Do not copy, share or send any text outside the worksheet, and never paste it into a translation
+  education*). Any usage terms noted in a source decision record are provenance only, not a claim of
+  permission and not an eligibility condition. Do not copy, share or send any text outside the worksheet, and never paste it into a translation
   tool or AI service.
 
 ## 1. Independence rules (read first)
@@ -62,17 +62,52 @@ negative opinion? The answers give the label.
 
 ## 5. Recording uncertainty
 
-- Your label field accepts exactly one of: `positive`, `negative`, `neutral`, `mixed`, `uncertain`.
+- Each worksheet row takes exactly one answer: either one of `positive`, `negative`, `neutral`, `mixed` in
+  `my_label` with `uncertain` set to `no`, or `my_label` left empty with `uncertain` set to `yes`. The transfer tool
+  refuses anything else. In this guide, "use `uncertain`" means the second form.
 - Use `uncertain` when no label can be chosen under this guide. **Never** pick `mixed` or `neutral` as a fall-back.
 - Every `uncertain` needs a short note giving the reason category: `context`, `sarcasm`, `weak_side`,
   `unreadable`, `not_english`, or `other: <few words>`.
 - You may add a note to any label (for example "leaning positive"), but the note never replaces a label. Notes
   must not quote personal details from the text.
 - `uncertain` always goes to adjudication. It is a valid answer, not a failure.
+- Your answer is stored as given and never changed. Your uncertainty is kept apart from the other annotator's and the
+  adjudicator's (`uncertain_1`, `uncertain_2`, `uncertain_adj` in the working file). The agreement measure (Cohen's
+  kappa) treats `uncertain` as a fifth category. It is computed from the two annotators' original answers, before
+  adjudication and before records are selected. An adjudicator's uncertainty never changes your answer or that
+  measure; a record the adjudicator is also uncertain about is rejected.
 
 ## 6. Where you record labels
 
-You receive a blind worksheet that holds only the record ID, the text and your empty label and notes columns. You
-never work in the master file (`docs/evaluation/templates/fresh_v1_en_400_template_v3.csv` and its filled copies);
-the coordinator copies your submitted labels into `annotator_1_*` or `annotator_2_*` there. Your annotator
-reference is a pseudonymous code assigned by the owner (for example a role code), not your name.
+You receive a blind worksheet that holds only the record ID, the text and your empty label and notes columns. The
+coordinator transfers your submitted worksheet with the tools into the schema 3 working file. **That working file is
+the sole authoritative record of annotation decisions.** You never work in the master file
+(`docs/evaluation/templates/fresh_v1_en_400_template_v3.csv` and its filled copies), and nobody copies labels into it:
+its review columns 16–27 (`annotator_1_ref` to `final_gold_label`) stay blank, with no back-fill or
+synchronisation, and the freeze refuses a master in which any of them holds a value. Your annotator reference is a
+pseudonymous code assigned by the owner (for example a role code), not your name.
+
+*Revised 2026-11-27 (owner decision, Option A).* An earlier version of this section said that the coordinator copies
+labels into `annotator_1_*` or `annotator_2_*` in the master file. That no longer applies; see
+`docs/decisions/centi_v1_en_independent_01_p5_companion_record.md` §8.
+
+## 7. Sentence-type tag (neutral records only)
+
+You may be asked to give a second, separate tag to neutral records. It never changes the sentiment label.
+
+- **When:** only for neutral records that are in the frozen set, and only after the record's sentiment label is
+  final. Never while you are labelling.
+- **Choose exactly one:**
+  - `factual_statement`: states information without expressing sentiment, asking a question, or requesting action.
+  - `question`: primarily seeks information or clarification.
+  - `request`: primarily asks someone to perform an action. "Can you send me the address?" is a request, not a
+    question, because its main purpose is to ask for an action.
+  - `other_neutral`: a neutral comment that does not fit the other three.
+- **Second reviewer:** the other blind sentiment annotator tags every record independently, on a blind sheet that
+  shows only the record ID, the text and your empty tag column. You must not see the primary annotator's tag or any
+  model prediction. The two tags are compared only after both are submitted; the owner resolves any disagreement.
+- **Where it goes:** the coordinator copies tags into the sidecar
+  `docs/evaluation/templates/fresh_v1_en_400_sentence_type_sidecar_v1.csv` (filled copies stay under `data/`), never
+  into the master file.
+- Tags never influence which records are in the set, any relabelling, or the adjudication of sentiment. They are
+  reported descriptively only.

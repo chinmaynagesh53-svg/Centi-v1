@@ -18,6 +18,31 @@
   O4(a) rerun, P13 review confirmation); this changes §11 (P5, P12, P13) only. Earlier wording is kept.
   2026-11-26, to record owner decision M1 (P5 pins `metadata.json`); this changes §11 (P5, P13) only.
   2026-11-26, to correct stale commit status and record the P13 owner review; this changes §11 (P5, P12, P13) only.
+  2026-11-26, to add the owner-approved descriptive neutral sentence-type breakdown; this changes §7 (reported
+  metrics) and §8 only. It adds no pass/fail rule and changes no threshold.
+  2026-11-26, to record the owner-approved sentence-type tagging procedure (primary annotator, independent second
+  reviewer, owner resolution, separate annotation field); this changes §7 (the same bullet) only. It adds no
+  pass/fail rule and changes no threshold.
+  2026-11-26, to state that the primary annotator and the second reviewer for sentence-type tagging are the two
+  existing blind sentiment annotators; this changes §7 (the same bullet) only. It adds no pass/fail rule and changes
+  no threshold.
+  2026-11-26, to add the blank sentence-type sidecar `fresh_v1_en_400_sentence_type_sidecar_v1.csv` (eight fields,
+  owner-approved definitions, blind second review, owner resolution, sidecar hash recorded before scoring); this
+  changes the working-materials line and §7 (the same bullet) only. The 29-column master template is unchanged. It
+  adds no pass/fail rule and changes no threshold.
+  2026-11-26, to place sentence-type tagging in the planned order (§11, step 7): after the freeze and its
+  verification, and before the one evaluation; this changes §11 (step 7 of the planned order) only. The existing
+  sequence is otherwise unchanged. It adds no pass/fail rule and changes no threshold.
+  2026-11-26, to clarify the sidecar hash timing: the hash is recorded before any model scoring and subsequently
+  stated in the evaluation report; this changes §7 (the "Before scoring" item) and §11 (step 7 of the planned order)
+  only. It adds no pass/fail rule and changes no threshold.
+  2026-11-27, owner-approved change to source eligibility: eligible Kaggle-hosted datasets, including legitimate
+  re-uploads, are permitted; this changes §2 (permitted acquisition and the mirrors bullet) only. Before this date
+  re-uploads were not acceptable. It adds no pass/fail rule and changes no threshold.
+  2026-11-27, to record the owner's annotation decisions: per-person uncertainty in schema 3, a five-category
+  pre-adjudication kappa and its population, a coordinator-only aggregate second-review comparison, and Option A
+  (the working file is the sole authoritative record; master columns 16–27 stay blank). This changes §3 (item 3 and
+  the new item 3a) only. The 0.70 threshold is unchanged. The code is not yet committed; see the companion record §8.
 - **Status:** a plan only. **APPROVED (2026-11-23, P5 readiness decisions):** W1–W3 and W5 as binding pass rules,
   the P-d measuring method, P-c and P-f, no calibrator, no threshold, no supplementary set in this cycle, the
   quota-selection rules in §2 and §5, and the operational cutoff in §2. The 400-record design and the
@@ -31,7 +56,9 @@
   been collected, staged, annotated or frozen for it, and no model has been evaluated under it.
 - **Working materials (blank; zero records):** `docs/evaluation/templates/fresh_v1_en_400_template_v3.csv`
   (template v2 is kept as history), `docs/evaluation/templates/source_decision_record_template.md`,
-  `docs/evaluation/templates/fresh_v1_en_400_quota_tracker.csv`, `v1_en_annotation_guide.md`,
+  `docs/evaluation/templates/fresh_v1_en_400_quota_tracker.csv`,
+  `docs/evaluation/templates/fresh_v1_en_400_sentence_type_sidecar_v1.csv` (neutral sentence-type tags; separate from
+  the master template, which is unchanged), `v1_en_annotation_guide.md`,
   `v1_en_adjudication_guide.md`, `v1_en_dataset_readiness_checklist.md` (field definitions are in the checklist).
 - **Scope:** English (`en`) only (D8). The four-class overall classifier. The mixed breakdown needs its own span
   evaluation (section 10).
@@ -40,7 +67,9 @@
   - `docs/decisions/v1_en_acceptance_target.md` (approved 0.90 validation target, consumed protected set);
   - `docs/annotation_workflow.md` (annotation, privacy and adjudication steps);
   - `docs/decisions/permission_workflow_removal.md`;
-  - `docs/decisions/v1_en_evaluation_sources_revision.md` (sources, acquisition, usage terms, dates, contamination).
+  - `docs/decisions/v1_en_evaluation_sources_revision.md` (sources, acquisition, dates, contamination);
+  - `docs/decisions/dataset_permission_not_eligibility_gate.md` (2026-11-27; permission, licensing, redistribution
+    rights and usage terms are not eligibility gates; supersedes the sources revision's decision 7).
 
 ## 1. Why a fresh set is needed
 
@@ -65,7 +94,13 @@ duplicates, privacy exclusions, rejections and label imbalance.
 **Permitted acquisition:**
 - a bulk file supplied by the owner or by any other person;
 - a published dataset, obtained from its original distributor (for example the authors' page, an institutional or
-  archival repository, or a named and versioned package distribution).
+  archival repository, or a named and versioned package distribution);
+- a dataset hosted on Kaggle, including a legitimate re-upload of a published dataset (owner-approved, 2026-11-27).
+  Kaggle hosting alone does not make a source eligible: every other requirement in this protocol still applies.
+  The source decision record also documents the original dataset creator or distributor where known, the Kaggle
+  uploader, the dataset version and the source from which the uploader obtained it. Evidence of a right to
+  redistribute is not required (2026-11-27 policy). A licence shown on the dataset page may be recorded as
+  provenance (usage terms, below); it is never treated as permission.
 
 The source file's SHA-256 is recorded on arrival, before any processing.
 
@@ -77,7 +112,7 @@ The source file's SHA-256 is recorded on arrival, before any processing.
   operated by an individual collecting for the project, as permitted above. The only other crawled data that is
   acceptable is a published dataset whose original researchers documented their crawl;
 - copies of a published dataset from anywhere other than its original distributor (mirrors, re-uploads,
-  aggregators);
+  aggregators), except an eligible Kaggle-hosted dataset as permitted above;
 - AI-generated, templated, translated or rewritten comments;
 - reconstructed comments: text rebuilt by joining sentences, fragments or tokens, or by guessing review boundaries;
 - text known to have been sent at any time, by the project, the owner or the supplier, to an AI model or an external
@@ -89,18 +124,17 @@ The source file's SHA-256 is recorded on arrival, before any processing.
 - the original collector, platform, collection method, selection rule and original collection period, each
   backed by the paper, datasheet, distributor documentation or the supplier's written account;
 - the source file SHA-256 and the acquisition date;
-- usage terms (below), the AI-exposure statement and the contamination assessment.
+- the AI-exposure statement and the contamination assessment, and any known usage terms (below; optional).
 
 A source whose original collection can't be documented is not eligible.
 
-**Usage terms (required for every source).** The source decision record identifies the applicable terms and records
-the owner's written assessment of whether non-commercial evaluation use is consistent with them. These are the
-original platform's terms where known, the distributor's licence or terms, and the supplier's account of how they
-obtained the file. If the terms can't be identified, or the owner's assessment is `inconsistent` or
-`cannot assess`, the source is not eligible. A `cannot assess` source stays ineligible until a revised source
-decision record resolves it. This is a documentation requirement in the source decision record only. It is not a
-record field, a permission status or a tool check, and recording terms is **never** a claim of permission
-(CLAUDE.md §10). The per-record `source_decision_record_id` is a provenance link to that record: no tool reads
+**Usage terms (optional provenance; not an eligibility requirement).** Under the project-wide policy of 2026-11-27
+(`docs/decisions/dataset_permission_not_eligibility_gate.md`), permission, licence verification, copyright clearance
+and redistribution permission are not eligibility requirements. Unresolved questions about them do not block
+screening, staging, annotation or evaluation, and no owner assessment of them is required. The source decision
+record may note the original platform's terms, the distributor's licence and the supplier's account where known, or
+write `not recorded`. It is not a record field, a permission status or a tool check, and recording terms is
+**never** a claim of permission, licence or redistribution right (CLAUDE.md §10). The per-record `source_decision_record_id` is a provenance link to that record: no tool reads
 terms or an assessment from it, and it is not a permission field or a substitute for one.
 
 **Record-level provenance** (master template v3):
@@ -192,6 +226,25 @@ batch file.
    IDs of disagreements. Kappa is reported in the evaluation report. **Minimum: pre-adjudication kappa ≥ 0.70**
    (P-c, APPROVED 2026-11-23). Below that, **the set is not frozen**; an owner decision is recorded (guide revision
    and a full blind re-annotation).
+   **Changed 2026-11-27 (owner decisions; the wording above is kept as approved, and the deviation is recorded in
+   `docs/decisions/centi_v1_en_independent_01_p5_companion_record.md` §8):**
+   - For this evaluation set (schema 3), `compare` is **coordinator-only** (`--coordinator`, never an annotator). It
+     runs only **after both transfers** and prints **aggregate counts only**: no IDs, no per-record labels and no
+     label × label table.
+   - The kappa is computed from the two annotators' **original independent responses**, before adjudication and
+     before quota selection. It has **five categories**: the four labels plus `uncertain`.
+   - Its population is every record with two valid original responses, including records rejected later.
+     Incomplete pairs are reported separately and left out.
+   - An adjudicator's uncertainty never changes the original responses or the kappa.
+   - The same kappa is the one checked at freeze and recorded in the freeze manifest.
+   - First-review comparison with source labels stays disabled. The independent-review route is prohibited for
+     schema 3 and this set.
+3a. **Authoritative record (Option A, owner decision 2026-11-27).**
+   - The schema 3 working file is the **sole authoritative annotation decision record**.
+   - The master file's review columns 16–27 (`annotator_1_ref` … `final_gold_label`) **remain blank**. There is no
+     back-fill or synchronisation of review decisions into the master file.
+   - The freeze refuses a master in which any of those columns holds a value.
+   - The freeze manifest records the working file's SHA-256 (`source.sha256`).
    Annotators follow `v1_en_annotation_guide.md`; the adjudicator follows `v1_en_adjudication_guide.md`.
 4. **Adjudication** is done by a third role, normally the owner (`adjudication.py`, blind worksheet).
    - Every disagreement needs an `adjudication: <reason>` note.
@@ -328,6 +381,34 @@ validation, which is why 0.9152 is optimistic, and it is why the protected set i
   - calibration, descriptive only (P-a is not a pass rule): ECE (10 bins), log loss, Brier, the reliability table,
     and accuracy by confidence band. No threshold is frozen in this cycle. Confidence is described as an
     "uncalibrated model score" (P-b);
+  - neutral recall by sentence type, descriptive only (owner-approved 2026-11-26): for the neutral records of the
+    primary set, report neutral recall (correct / total, with the Wilson 95% interval) and the subgroup record count
+    for each of **factual statements**, **questions**, **requests**, and **other neutral comments** (where
+    applicable), beside the overall neutral recall. Where a model error occurs, also report the label it received,
+    per subgroup. Subgroup counts are always shown with the recall. Each neutral record belongs to exactly one
+    subgroup. **Tagging procedure and sidecar (owner-approved 2026-11-26):**
+    - **Where:** the tags are kept in the separate sidecar
+      `docs/evaluation/templates/fresh_v1_en_400_sentence_type_sidecar_v1.csv`, never in the 29-column master template
+      and never merged into the sentiment label. Only neutral records included in the frozen set get a row; there
+      are no rows for non-neutral records or unselected candidates. The eight fields, in order, are `record_id`,
+      `primary_annotator_ref`, `primary_annotator_tag`, `second_reviewer_ref`, `second_reviewer_tag`, `tag_outcome`,
+      `final_tag` and `resolution_note`.
+    - **Categories:** `factual_statement` (states information without expressing sentiment, asking a question, or
+      requesting action); `question` (primarily seeks information or clarification); `request` (primarily asks
+      someone to perform an action; "Can you send me the address?" is a request, not a question); `other_neutral`
+      (a neutral comment that does not fit the other three).
+    - **Procedure:** (1) the primary annotator, who is one of the two existing blind sentiment annotators, assigns
+      exactly one tag to each such record, only after its sentiment label is final; (2) the second reviewer, who is
+      the other of the two, independently assigns exactly one tag without seeing the primary annotator's tag or any
+      model prediction; (3) the tags are compared only after both are submitted; (4) if they agree,
+      `tag_outcome` is `agreed`, `final_tag` is the shared tag and `resolution_note` is blank; (5) if they disagree,
+      the owner resolves it, sets `tag_outcome` to `owner_resolved`, enters the owner's decision in `final_tag` and
+      records the resolution in `resolution_note`, which is then required; (6) the two `*_annotator_ref` fields
+      show which existing annotator held each role.
+    - **Before scoring:** The sidecar is finalized and its SHA-256 is recorded before any model scoring; the hash is
+      subsequently stated in the evaluation report.
+    - **Separation:** tags never influence record selection, addition, removal, relabelling or the adjudication of
+      sentiment. This is not a pass/fail rule (§8);
   - inter-annotator agreement and the count of rejected records;
   - the data-use notice, plus the usage-terms line for each source (§4);
   - record counts per source decision record, and the independence claim: "independent of Centi development;
@@ -348,6 +429,12 @@ primary set decides these rules. A supplementary set (section 5) never does.
 Because the set is balanced (100 per label), the result is **balanced-set accuracy**, not real-world accuracy. A
 prevalence-weighted claim needs a separate representative-distribution evaluation (O2, **deferred** 2026-11-23: no
 such claim is made in this cycle).
+
+**Neutral sentence-type breakdown is descriptive only (owner-approved 2026-11-26).** The breakdown in §7 adds no
+acceptance criterion. W1, W2, W3 and W5 and their thresholds are unchanged. In particular, the W2 neutral recall
+floor (≥ 0.85) is still assessed on all neutral records together, not per subgroup, and no subgroup recall is a pass
+or fail rule. Subgroups will be small (100 neutral records in total), so a subgroup recall is reported with its count
+and interval and is not read as a stable estimate.
 
 **What a 400-record set can show.**
 - A model whose true accuracy is exactly 0.90 measures below 0.90 about 46% of the time.
@@ -383,7 +470,7 @@ reported and are never pass/fail rules.
 | # | Prerequisite | Who | Status |
 |---|---|---|---|
 | P1 | Working criteria W1–W8 set (2026-11-22); proposals P-a to P-f and open decisions O1–O6 decided | owner | W1–W8 COMPLETED for planning. **2026-11-23 (`v1_en_p5_readiness_decisions.md`):** W1–W3 and W5 binding; P-a (descriptive only), P-b, P-c, P-d, P-f, O1, O2, O3 and O4 decided. P-e, O5 and O6 still open |
-| P2 | Each English source is approved in its own source decision record, giving the result `primary` or `supplementary only`. The record covers original provenance, usage terms with the owner's assessment, AI exposure and contamination. The source is obtained by a permitted route (§2), with no automated collection by Centi's own website, backend or unattended systems (extraction personally operated by an individual collecting for the project is permitted under §2), and its distributor or supplier, acquisition date and SHA-256 are recorded | owner | BLOCKED (no source approved) |
+| P2 | Each English source is approved in its own source decision record, giving the result `primary` or `supplementary only`. The record covers original provenance, AI exposure and contamination (usage terms are optional provenance, not an eligibility requirement, under the 2026-11-27 policy). The source is obtained by a permitted route (§2), with no automated collection by Centi's own website, backend or unattended systems (extraction personally operated by an individual collecting for the project is permitted under §2), and its distributor or supplier, acquisition date and SHA-256 are recorded | owner | BLOCKED (no source approved) |
 | P3 | Withdrawn by `docs/decisions/permission_workflow_removal.md` (number kept for references) | — | NOT APPLICABLE |
 | P4 | Two independent annotators (different people) and an adjudicator are available | owner | BLOCKED (not arranged) |
 | P5 | The pre-registration file freezes the single primary candidate, any calibrator and threshold, and the rules, with hashes, **before** the set is frozen (section 6); this includes a production-provenance decision for XLM-R. That decision was made on 2026-11-23 (O4 split): XLM-R's evaluation identity and research-readiness checks (O4(a)) must pass before pre-registration; production provenance (O4(b)) gates production approval only. The file must also pin the SHA-256 of the scoring, preprocessing, tokenisation and metric code, including the loader and model wrapper (`docs/decisions/xlmr_tv_v1_en_01_code_version_limitation.md`). **2026-11-23:** the rules, the fixed code manifest with the commit SHA (Q1), the W5 method, "balanced-set accuracy", and "none" for calibrator, threshold and supplementary set are decided (`v1_en_p5_readiness_decisions.md`). P5 is dated after P11–P13 and before the freeze | owner + engineering | NOT ATTEMPTED (O4 decided; O4(a) PASSED 2026-11-23, `artifacts/evaluations/xlmr_tv_v1_en_01/o4a_readiness_20261123/05_record.md`; rules decided 2026-11-23; no pre-registration file exists). **2026-11-24 (owner decisions B3, B4):** P5's `set_id` is `centi_v1_en_independent_01` and the P5 file will be stored in `docs/decisions/`; O4(a) rerun against the current `scripts/classify_csv.py` (`06df0bfd…75b0`, changed in `83715a8` after the first run): **PASSED** 2026-11-24, `artifacts/evaluations/xlmr_tv_v1_en_01/o4a_readiness_20261124/05_record.md` (manifest SHA-256 `002146c2…0fbb`). Still no pre-registration file. **2026-11-26 (owner decision M1):** P5's `candidate` also pins `metadata_sha256` (baseline `8f8ac8cf…694c`, attestation §1; all five model files re-hashed and matched on 2026-11-26), which through the wrapper's own checks fixes `config.json`, `tokenizer.json` and `tokenizer_config.json` too (`v1_en_p12_scoring_route_decisions.md`, addendum 2026-11-26). Not committed. **2026-11-26 (correction):** M1 was committed in `f74cfab`; `3fd1d48` corrected the commit reference in the decision record. P5 remains NOT ATTEMPTED and is not authorized |
@@ -405,6 +492,9 @@ pinned code comes before it:
 5. P5 drafted with the code manifest and commit SHA, the W5 benchmark run, then P5 dated;
 6. P2, P4, staging and duplicate screen, privacy review, annotation and adjudication (P7). These may run before or
    after step 5 with the committed tools, but P5 must be dated before the freeze;
-7. kappa check (P-c) → quota selection (C1) → freeze (records P5's SHA-256) → verify → one evaluation of the primary
-   candidate → registration of the set in the consumed-record registry, with its redaction log → report.
+7. kappa check (P-c) → quota selection (C1) → freeze (records P5's SHA-256) → verify → sentence-type tagging of the frozen set's neutral records (primary
+   tag, blind second tag, owner resolution) → sidecar finalization (§7) → only then one evaluation of the primary
+   candidate → registration of the set in the consumed-record registry, with its redaction log → report. The sidecar
+   is finalized and its SHA-256 is recorded before any model scoring; the hash is subsequently stated in the
+   evaluation report.
 The step-by-step checklist is `v1_en_dataset_readiness_checklist.md`.
