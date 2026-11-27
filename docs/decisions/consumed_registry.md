@@ -195,6 +195,15 @@ Never copy a test pin into `PINS`.
 - **Selected suite only, not the full repository suite.** The excluded modules were not run: `test_eval_pipeline`, `test_v1_en_improvement`, `test_csv_pipeline`, `test_evaluation`, `test_experiment_cv`, `test_experiment_integrity`, `test_validate_dataset` and `test_frontend`. They were excluded because they start script subprocesses outside the test sandbox, read real files under `data/` or `artifacts/`, or launch a browser. The two skipped tests were not identified.
 - **What this does not establish:** full test coverage, evaluation readiness, P5 approval or training authorization. Step 7 was completed separately (see "Step 7 commit"). R10, R-O, R-U and R-B remain unresolved. P5 evaluation is not authorized. Training stays blocked.
 
+### Post-pin verification (2026-11-27)
+
+- **Run:** on 2026-11-27 the owner ran `python -B scripts/build_consumed_registry.py --verify --version 1` outside any AI session, with the project's `.venv` active. The commit checked out at the time of the run was not recorded.
+- **Output:** `READY FOR PINNING: registry v1 sha256 501943e79a03bef79943f539378f9f4de3d5b4404ed09a3e69f4237770e19ef5 (companion docs/provenance/consumed_registry_v1.build.json)`. Exit code `0`. The success message reads "READY FOR PINNING" even after pinning; it is the command's only success message.
+- **Pinned-hash comparison:** `--verify` does not read `PINS`. The owner compared the printed hash separately with the v1 entry in `PINS` in `scripts/consumed_registry.py`; they are identical.
+- **Builder path:** the current builder (last changed in `d7781ce`) differs from the builder recorded in the companion (SHA-256 `42ba2399cdc197c6220dcf7fba9fa52eb803c4653b464c52985d0599a2579a2d`). The builder check therefore passed through the approved historical builder in `ACCEPTED_BUILDERS`, commit `4473f84`, including its Git ancestry check against the real repository.
+- **What this establishes:** the local registry matches its companion record and the pinned hash. This is the first `--verify` run recorded after pinning.
+- **What this does not establish:** the builder version used at Step 5a, or fresh-clone reproducibility. R10, R-O, R-U and R-B remain unresolved. P5 preregistration is approved; dataset collection, freezing, scoring and independent evaluation remain unauthorized. Training stays blocked.
+
 ### Step 7 commit (recorded 2026-11-26)
 
 - **Completed:** on the owner's statement, Step 7 was completed and committed as `ef908c2227315abc604151ca9fffea112250c75a`, message "feat: pin and activate consumed registry v1". That commit contains the pin in `scripts/consumed_registry.py` and the companion record `docs/provenance/consumed_registry_v1.build.json`.
@@ -298,6 +307,8 @@ These are newly accepted owner requirements. Step 3 must not proceed until each 
 
 **Correction (2026-11-26).** The implementation status above ("It has not been run on real sources, so none is verified on the real files") is out of date. Later, the owner ran the builder on the real sources (Step 3); the owner-run Step 5a run (recorded under "Pinning and activation" as `python scripts/build_consumed_registry.py --verify --version 1`) printed `READY FOR PINNING` for registry v1 before pinning; and the owner ran the Step 5 rebuild, whose hash matched. Step 5a checked the registry and companion record before pinning; no verification of the pinned registry after pinning is recorded. The Step 8 selected synthetic suite passed at `ef908c2`: 569 tests run, 567 passed, 2 skipped, across 34 modules; this is not the full repository suite. Limitations: no fresh-clone run is recorded; no `--verify` run after pinning is recorded; the exact builder version used for Step 5a has not been established, so it is not claimed that the historical-builder Git ancestry check was exercised against real Git.
 
+**Correction (2026-11-27).** The limitation "no `--verify` run after pinning is recorded" above no longer holds: see "Post-pin verification (2026-11-27)". That run passed through the approved historical builder `4473f84`, so the historical-builder Git ancestry check has now been exercised against real Git. The other limitations stand: no fresh-clone run is recorded, and the exact builder version used for Step 5a has not been established.
+
 **Limitations**
 - R10 remains unresolved: it is not established that `original_text_sha256` hashes the text before redaction.
 - P6 and P10 are not approved. P5 is not selected.
@@ -353,6 +364,8 @@ The owner settled the builder's source inputs on 2026-11-25. These decisions do 
 - `--verify` also refuses a companion whose sources differ from `SOURCES` in IDs, paths, expected counts, hash kinds or hashes, or whose known expected count differs from the observed count.
 
 **Correction (2026-11-26).** The implementation status above ("The tests have not been run. The builder has not been run on real sources.") is out of date; see the correction under "Mandatory Step 3 auditability requirements" for the owner-run Step 3 build, the owner-run Step 5a run (`READY FOR PINNING`, before pinning), the matching Step 5 rebuild, the Step 8 selected synthetic suite at `ef908c2` (569 run, 567 passed, 2 skipped, 34 modules; not the full suite) and the limitations that remain (no fresh-clone run, no `--verify` after pinning, Step 5a builder version not established).
+
+**Correction (2026-11-27).** A `--verify` run after pinning is now recorded (see "Post-pin verification (2026-11-27)"). No fresh-clone run is recorded, and the Step 5a builder version is still not established.
 
 ## Limits
 
