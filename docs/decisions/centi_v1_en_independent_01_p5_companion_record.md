@@ -1,12 +1,11 @@
-# Record: P5 pre-registration companion for `centi_v1_en_independent_01` (DRAFT)
+# Record: P5 pre-registration companion for `centi_v1_en_independent_01` (APPROVED 2026-11-27)
 
 **Date:** 2026-11-27. This record was written on that date. It does not backdate any approval or other record.
 **Authority:** the project owner's instruction of 2026-11-27, given in the Claude Code session, to draft the P5 JSON
-and this companion record, pinning commit `dd264af`. The owner resolved the three outstanding P5 decisions on the same
-date (§2). An AI coding assistant drafted both files. It is not a signature.
-**Status:** **DRAFT, not yet dated or approved by the owner.** P5 is approved only when the owner records that
-approval (§9). This record and the P5 file authorise no annotation, freeze, evaluation run, registry operation, model
-selection or production use.
+and this companion record, pinning commit `dd264af`. The owner resolved the earlier P5 decisions listed in §2 on
+the same date, and approved P5 on that date (§9). An AI coding assistant drafted both files. It is not a signature.
+**Status:** **APPROVED** by the owner on 2026-11-27 (§9). It was a draft until then. This record and the P5 file
+authorise no annotation, freeze, evaluation run, registry operation, model selection or production use.
 **P5 file:** [`centi_v1_en_independent_01_p5_preregistration.json`](centi_v1_en_independent_01_p5_preregistration.json),
 9,953 bytes, UTF-8, LF line endings, SHA-256 `abacfe5e6afa9a6cc1dc2b5a189bf75740ca725c92ba78a9011d496d22a478a7`.
 **Decisions applied:** [P5 readiness decisions](v1_en_p5_readiness_decisions.md);
@@ -26,7 +25,7 @@ route checks.
 | P5 field | Value | Source |
 |---|---|---|
 | `format` | `centi-preregistration/1` | route `FORMAT` |
-| `created` | `2026-11-27` | after the O4(a) record of 2026-11-27 and after the code commits (readiness §5 step 5; O4 split §2). Proposed; the owner dates P5 (§9) |
+| `created` | `2026-11-27` | the same calendar date as the O4(a) record, but later in time: that record was committed in `dd264af` at 00:53 +0530, and P5 was drafted in `a4b9bc9` at 01:03 +0530. Also after the code commits (readiness §5 step 5; O4 split §2). Dated by the owner (§9) |
 | `set_id` | `centi_v1_en_independent_01` | owner decision B3 (2026-11-24) |
 | `candidate.model_dir` | `artifacts/evaluations/xlmr_tv_v1_en_01/model` | XLM-R epoch 8 |
 | `candidate.safetensors_sha256` | `88c61b5e9e5c2d6bf0313f2da521a19411213f1e0051f200242b52ed5ac6a990` | attestation §1 |
@@ -94,8 +93,8 @@ All three files are in `artifacts/benchmarks/`. Pinned result 3, worst of three:
 Pinning result 3 is not a choice of only a favourable result. Result 2 failed under the conditions recorded in the
 [W5 reruns record](v1_en_w5_benchmark_reruns_e08e914_record.md): battery power, power-efficiency mode and competing CPU
 load. That cause is a hypothesis, not proven. Every report of this evaluation discloses all three results. The route
-checks the CPU model only. The owner confirms that result 3 came from the project's i3-1005G1 test machine (W5
-statistic decision §2).
+checks the CPU model only. The owner confirmed on 2026-11-27 that result 3 came from the project's i3-1005G1 test
+machine (W5 statistic decision §2; §9).
 
 ## 6. O4(a) citation
 
@@ -144,5 +143,33 @@ that.
 
 ## 9. Owner approval
 
-Not yet given. To be recorded here by the owner's instruction: the P5 date, confirmation of the test machine (§5), and
-approval of the pinned values in §1.
+**Approved on 2026-11-27.** The project owner gave this approval in the Claude Code session in answer to the
+consolidated P5 owner-approval review. Their words were: "I approve all three decisions; record the approval in §9".
+An AI coding assistant recorded it here. It is not a signature.
+
+1. **Date.** P5 is dated 2026-11-27, the value already in the P5 file's `created` field. That date marks when the
+   pinned candidate, code, libraries, rules and W5 evidence were fixed. Every record P5 relies on is dated 2026-11-27
+   or earlier, and nothing is approved retroactively. The P5 file was not changed by this approval.
+2. **Test machine.** The owner confirms that the controlled W5 result
+   `artifacts/benchmarks/w5_xlmr_tv_v1_en_01_controlled_e08e914.json` (SHA-256
+   `a149892bab46eb5e28507d5cf3ad8a0305c7881be432096b1783060dbc73e591`) was produced on the project's Intel
+   i3-1005G1 test laptop. The file records only the CPU model and machine details (2 cores / 4 threads,
+   8,325,779,456 bytes of RAM, Windows 11), not the specific device. The route checks only the CPU model.
+3. **P5 approval.** The owner approves P5 `centi_v1_en_independent_01_p5_preregistration.json` (SHA-256
+   `abacfe5e6afa9a6cc1dc2b5a189bf75740ca725c92ba78a9011d496d22a478a7`), committed in
+   `a4b9bc979f8a5b48b8273f78d8aa778d6b963138`. The approval covers its pinned code at
+   `dd264af05288ef6396601b7391a8208ec4f85f1b` and the evidence and accepted limitations in this record.
+
+**Checked before this approval was recorded:**
+- The P5 file passed `validate_p5` and `check_code`.
+- Its SHA-256 was the same on disk and in Git.
+- The 56 pinned code files equalled the files on disk, and no `.py` file changed after `dd264af`.
+- The model, run-record and W5 hashes matched their pins.
+
+**This approval does not authorize:**
+- collecting, annotating or freezing the evaluation set;
+- running the scoring route or the independent evaluation, or accessing any evaluation set;
+- any registry operation;
+- changing or retraining the model;
+- selecting a model or making any production claim. O4(b) is NOT MET, and the candidate stays research-only;
+- pushing, or changing the excluded documents (§2.3).
