@@ -154,3 +154,67 @@ note, which has no signature field. It changes nothing in §§1–8 and authoris
   - release the evidence hold.
 
   Each still needs its own owner authorisation (§3, §6).
+
+## 10. Status note: unresolved history of the `reviewfix_v2` privacy review pair (added 2026-11-30)
+
+Recorded on the owner's instruction of 2026-11-30, after the §7 sign-off. This note is unsigned. The §7 signature does
+not extend to it. It changes nothing in §§1–9 or in the privacy review procedure, revokes or amends no decision,
+signature or approval, and authorises nothing.
+
+### 10.1 What the records state
+
+- §9 and procedure §13.1 identify the `reviewfix_v2` decisions copy and sidecar under `derived/privacy_v1/` as the
+  current pair. §9 and the procedure's §13 preamble say the identification authorises nothing.
+- Procedure §13.1 classes as historical artifacts: the `init` pair, the `_completed` pair, "any recovery candidates
+  made while repairing the record", the five-record files and the original worksheet.
+- Procedure §12 preserves the approval ledger as written on 2026-11-28 and states that runs made since then are
+  recorded in §13. Procedure §4, step 1, records an `init` run on 2026-11-29 under A3. Procedure §13.1 classes the
+  pair created by the one `init` run under A3 as a historical artifact, not the current pair. These entries explain the difference in recorded dates
+  and statuses; the underlying execution history has not been independently established.
+- §9 and procedure §13.2 record the human privacy review as performed on 2026-11-28. Procedure §13.2 gives this as
+  the owner's statement.
+- Procedure §13.2 records the `check` result as reported by the owner. That result has no `group_c_excluded` count.
+
+### 10.2 What is not established
+
+- Who or what created the `_completed` pair, the recovery candidates and the `reviewfix_v2` pair, and when.
+- Why `reviewfix_v2` replaced the `init` output, what defect was repaired, and whether any decision, redaction,
+  skip status or row changed between pairs.
+- Whether the execution history of the `init` run and resulting files can be independently corroborated from
+  available evidence.
+- Whether any AI session, AI model or script read, wrote or processed review content while those files were made.
+  The owner does not recall these details. The tracked records and commit history contain nothing further. The owner
+  cannot currently inspect the relevant local Claude Code session transcripts, so AI exposure remains unknown.
+- How the 2026-11-29 `init` date fits with the reported 2026-11-28 review date. This note does not reconcile them.
+- Whether any Group C record is among the 524 records, and how Group C exclusion was handled in the current pair.
+  The available record does not show this (procedure §1, §13.2).
+
+### 10.3 Status
+
+- **Control gap: established.** The current pair cannot be traced, from the available records, to the `init` output
+  recorded in procedure §4 or to a documented process.
+- **Privacy incident: not established.** No incident has been determined, and none is ruled out.
+- **Procedural deviation: not established.** Whether the creation of the later pairs complied with §3, A3 and A4 is
+  neither confirmed nor refuted.
+- **AI exposure: unknown.**
+
+### 10.4 What this note does not do
+
+- It does not certify the creation history of the `reviewfix_v2` pair or the earlier pairs, or state that they were
+  made in compliance with §3.
+- It does not grant retrospective authorisation, approve any unverified process, or confirm that review content was
+  not exposed to an AI model or external service.
+- It does not change the identification of the `reviewfix_v2` pair as the current pair.
+- It does not alter the P5 pause, the evidence hold or the status of draft incident `b0718ce6` (§§1, 5).
+
+### 10.5 Future work (not authorised by this note)
+
+Each item below may proceed only when the owner can access the relevant material and separately authorises the work:
+
+1. The owner reviews the local session transcripts for 2026-11-28 to 2026-11-29, outside any AI session, for whether
+   any session read or wrote the privacy review files, and records the result.
+2. An owner-authorised check of whether any local script produced the `_completed`, recovery or `reviewfix_v2` files.
+3. A counts-only comparison of decision, skip-status and redaction values between the historical pairs and the
+   current pair, done outside any AI session.
+4. Recording the `group_c_excluded` count for the current pair.
+5. The owner's explanation of the 2026-11-28 review date relative to the 2026-11-29 `init` run.
