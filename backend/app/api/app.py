@@ -47,6 +47,9 @@ _UPLOAD_OVERHEAD = 1024 * 1024  # multipart boundaries and the text_column field
 APP_LANGUAGES = ("en",)  # V1 app inputs are English only; other rows get the row-level "unsupported language"
 MAX_ROWS = 5000  # CSV records per upload; classification is synchronous (~0.22 s a record on the W5 laptop)
 MAX_TEXT_CHARS = 5000  # single-text input, in characters (Unicode code points)
+# True whichever model is served: none has passed independent evaluation or been selected.
+EVALUATION_STATUS = ("Provisional candidate only: no model is independently validated or selected. The XLM-R "
+                     "epoch 8 candidate's independent P5 evaluation (2026-11-29) did not meet its target.")
 
 
 class TextRequest(BaseModel):
@@ -183,9 +186,13 @@ def create_app(model_type: str, model_dir: Path, research: bool = False, jobs_di
     def health():
         return {"status": "ok"}  # the HTTP app is up; says nothing about the model (see /api/model)
 
+    @app.get("/favicon.ico")
+    def favicon():
+        return Response(status_code=204)  # browsers ask for it unprompted; no icon, and no 404 in the console
+
     @app.get("/api/model")
     def model():
-        return {**model_status, "data_use_notice": DATA_USE_NOTICE}  # the model is trained on project data
+        return {**model_status, "evaluation_status": EVALUATION_STATUS, "data_use_notice": DATA_USE_NOTICE}  # the model is trained on project data
 
     def require_model():
         if classifier is None:
@@ -221,7 +228,8 @@ def create_app(model_type: str, model_dir: Path, research: bool = False, jobs_di
                   production=info["production"], duration_seconds=round(time.monotonic() - start, 3))
         return {"label": prediction.label, "confidence": prediction.confidence, "probabilities": probabilities,
                 "truncated": truncated, "max_tokens": info.get("max_length"), "status": model_status["status"],
-                "production": info["production"], "model": info, "data_use_notice": DATA_USE_NOTICE}
+                "production": info["production"], "model": info, "evaluation_status": EVALUATION_STATUS,
+                "data_use_notice": DATA_USE_NOTICE}
 
     @app.post("/api/classify")
     def classify(file: UploadFile = File(...), text_column: str = Form("text")):

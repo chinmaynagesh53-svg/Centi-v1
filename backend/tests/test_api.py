@@ -132,6 +132,7 @@ class StatusTests(ApiTestCase):
         client = TestClient(api.create_app("xlmr", missing, jobs_dir=self.jobs), base_url="http://127.0.0.1")
         body = client.get("/api/model").json()
         self.assertEqual(body.pop("data_use_notice"), DATA_USE_NOTICE)
+        self.assertEqual(body.pop("evaluation_status"), api.EVALUATION_STATUS)
         self.assertEqual(body, check_model(missing, "xlmr"))
         self.assertEqual((body["status"], body["reason"], body["model"]), ("unavailable", "model_dir_missing", None))
 
@@ -142,6 +143,7 @@ class StatusTests(ApiTestCase):
                 expected = check_model(Path("stand_in"), "tfidf", research)
             body = self.make(research=research).get("/api/model").json()
             self.assertEqual(body.pop("data_use_notice"), DATA_USE_NOTICE)
+            self.assertEqual(body.pop("evaluation_status"), api.EVALUATION_STATUS)  # even for a "ready" model
             self.assertEqual(body["status"], status)
             self.assertEqual(body, expected)
 
@@ -166,6 +168,9 @@ class StatusTests(ApiTestCase):
         self.assertIn("default-src 'self'", response.headers["content-security-policy"])
         self.assertEqual(response.headers["x-content-type-options"], "nosniff")
         self.assertEqual(self.make().get("/app.js").status_code, 200)
+
+    def test_favicon_request_is_not_an_error(self):
+        self.assertEqual(self.make().get("/favicon.ico").status_code, 204)
 
     def test_unknown_api_path_uses_error_shape(self):
         self.assert_error(self.make().get("/api/nothing"), 404, "not_found")
@@ -354,6 +359,8 @@ class ClassifyTextTests(ApiTestCase):
                          ("research_only", False, False))
         self.assertEqual(body["model"]["weights_sha256"], "f" * 64)
         self.assertEqual(body["data_use_notice"], DATA_USE_NOTICE)
+        self.assertEqual(body["evaluation_status"], api.EVALUATION_STATUS)
+        self.assertIn("not meet its target", api.EVALUATION_STATUS)  # never worded as a passing model
         self.assertEqual(classifier.seen, ["Great screen, poor battery"])  # passed unchanged, exactly once
         self.assertFalse(self.post(client, {"text": "Short"}).json()["truncated"])
         self.assertEqual(self.job_dirs(), [])  # nothing stored

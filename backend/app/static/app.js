@@ -97,6 +97,7 @@ function renderModel(status) {
   $("research-banner").hidden = status.status !== "research_only";
   renderIdentity(status.model);
   $("data-use-notice").textContent = status.data_use_notice || ""; // the server's text, shown as given
+  showEvaluation("model-evaluation", status.evaluation_status);
   updateClassifyButton();
 }
 
@@ -217,6 +218,12 @@ async function classifyText(event) {
   }
 }
 
+// The server's evaluation status (provisional, not validated), shown as given; hidden only when absent.
+function showEvaluation(id, text) {
+  $(id).textContent = text || "";
+  $(id).hidden = !text;
+}
+
 const percent = (p) => (typeof p === "number" ? (100 * p).toFixed(1) + "%" : "—");
 
 function showTextResult(result) {
@@ -234,6 +241,7 @@ function showTextResult(result) {
     ? "Long comment: the model read only its first " + read + ". The rest did not affect this result."
     : "";
   $("text-notice").textContent = result.data_use_notice || "";
+  showEvaluation("text-evaluation", result.evaluation_status);
   $("text-result").hidden = false;
 }
 

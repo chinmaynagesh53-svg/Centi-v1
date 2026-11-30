@@ -161,6 +161,14 @@ class StaticContractTests(unittest.TestCase):
         for claim in ("independently validated", "independently evaluated", "production-ready", "approved model"):
             self.assertNotIn(claim, (HTML + JS).lower())
 
+    def test_evaluation_status_is_shown_from_the_server(self):
+        # persistent in the model section and with every single-text result; never a copied string
+        self.assertIn('<p id="model-evaluation" class="banner warn" hidden></p>', HTML)
+        self.assertIn('<p id="text-evaluation" class="banner warn" hidden></p>', HTML)
+        self.assertIn('showEvaluation("model-evaluation", status.evaluation_status);', JS)
+        self.assertIn('showEvaluation("text-evaluation", result.evaluation_status);', JS)
+        self.assertNotIn(api.EVALUATION_STATUS[:40], HTML + JS)
+
     def test_truncation_warning_only_when_true(self):
         self.assertRegex(HTML, r'<p id="text-truncated" class="banner warn" hidden></p>')
         self.assertIn('$("text-truncated").hidden = result.truncated !== true;', JS)  # false and null: hidden
